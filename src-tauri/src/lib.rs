@@ -469,11 +469,11 @@ async fn render_charts(app: tauri::AppHandle, name: String, airfield: String, st
         .map_err(|e| e.to_string())?
 }
 
-/// several airfields at once, numbered as in the chart set (sheet menu)
+/// several airfields at once, unnumbered like the info box (sheet menu); numbered sets come from the chart repository
 #[tauri::command]
 async fn render_batch(app: tauri::AppHandle, name: String, airfields: Vec<String>, state: tauri::State<'_, AppState>) -> Result<RenderResult, String> {
     let md = load(&state, &name)?;
-    tauri::async_runtime::spawn_blocking(move || run_charts(&app, &md.dir, &name, &airfields, true))
+    tauri::async_runtime::spawn_blocking(move || run_charts(&app, &md.dir, &name, &airfields, false))
         .await
         .map_err(|e| e.to_string())?
 }

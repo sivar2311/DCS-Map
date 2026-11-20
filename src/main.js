@@ -59,12 +59,27 @@ function applyLayers() {
   updateLabels();
 }
 
+const KINDS = [['civil', 'Zivil'], ['military', 'Militär'], ['soviet', 'Ehem. sowjetisch'], ['airfield', 'Flugplatz'],
+  ['road', 'Straßenstrecke'], ['grass', 'Graspiste'], ['heli', 'Hubschrauber']];
+let kindsOn = new Set(store.get('kinds', KINDS.map((k) => k[0])));
+const kindOk = (a) => kindsOn.has(a.kind);
+
 function renderLayerPanel() {
   const row = ([k, n], ok) => `<label class="${ok ? '' : 'na'}"><input type="checkbox" data-k="${k}" ${enabled.has(k) ? 'checked' : ''} ${ok ? '' : 'disabled'}> ${n}</label>`;
   $('layers').innerHTML = '<h4>Ebenen (ME-Karte)</h4>' + OVERLAYS.map((o) => row(o, available.includes(o[0]))).join('')
-    + '<h4>Beschriftung</h4>' + LABELS.map((o) => row(o, true)).join('');
-  $('layers').querySelectorAll('input').forEach((cb) => {
+    + '<h4>Beschriftung</h4>' + LABELS.map((o) => row(o, true)).join('')
+    + '<h4>Flugplatztypen</h4>' + KINDS.map(([k, n]) => {
+      const c = fields.filter((a) => a.kind === k).length;
+      return `<label class="${c ? '' : 'na'}"><input type="checkbox" data-kind="${k}" ${kindsOn.has(k) ? 'checked' : ''} ${c ? '' : 'disabled'}> ${n} <small>${c}</small></label>`;
+    }).join('');
+  $('layers').querySelectorAll('input[data-k]').forEach((cb) => {
     cb.onchange = () => { cb.checked ? enabled.add(cb.dataset.k) : enabled.delete(cb.dataset.k); applyLayers(); };
+  });
+  $('layers').querySelectorAll('input[data-kind]').forEach((cb) => {
+    cb.onchange = () => {
+      cb.checked ? kindsOn.add(cb.dataset.kind) : kindsOn.delete(cb.dataset.kind);
+      store.set('kinds', [...kindsOn]); updateLabels();
+    };
   });
 }
 
@@ -94,7 +109,7 @@ function updateLabels() {
     afBoxes.push(r); return true;
   };
   const order = { civil: 0, military: 1, soviet: 2, airfield: 3, road: 4, grass: 5, heli: 6 };
-  show('airfields', 0, [...fields].sort((a, c) => order[a.kind] - order[c.kind]), (a) => {
+  show('airfields', 0, fields.filter(kindOk).sort((a, c) => order[a.kind] - order[c.kind]), (a) => {
     let text = z >= 9 ? `${a.name}${a.code ? ' ' + a.code : ''}` : z >= 6 ? (a.code || a.name) : '';
     if (text && !afFree(a, text.length * 6.6)) text = '';
     const html = NavSym.airfield(a.kind) + (text ? `<span class="af-label">${text}</span>` : '');
@@ -180,6 +195,7 @@ async function openMap(name, view = null) {
   available = []; renderLayerPanel();
   [places, navs, fields] = await Promise.all([invoke('towns', { name }), invoke('navaids', { name }), invoke('airfields', { name })]);
   for (const k in details) delete details[k];
+  renderLayerPanel();
   updateLabels();
   available = await invoke('map_layers', { name });   // reads the ME vector map (first time: a few seconds)
   renderLayerPanel();
@@ -448,15 +464,17 @@ async function openBatch() {
   const p = $('batch');
   if (p.classList.contains('open')) { p.classList.remove('open'); $('batch-btn').classList.remove('active'); return; }
   p.classList.add('open'); $('batch-btn').classList.add('active');
-  const cached = new Set(await invoke('cached_airfields', { name: info.name, numbered: true }));
-  const list = [...fields].filter((a) => a.kind !== 'heli').sort((a, b) => a.name.localeCompare(b.name));
-  batchSel = new Set([...batchSel].filter((n) => list.some((a) => a.name === n && a.chart)));
+  const cached = new Set(await invoke('cached_airfields', { name: info.name, numbered: false }));
+  const list = [...fields].sort((a, b) => a.name.localeCompare(b.name));
+  batchSel = new Set([...batchSel].filter((n) => list.some((a) => a.name === n)));
   p.innerHTML = `<div class="head"><b>Blätter erstellen · ${esc(info.name)}</b><button class="close" title="Schließen">×</button></div>
-    <div class="sub">Nummeriert wie der Kartensatz (GND und PAR). Ausgegraut: Platz ohne Karte. ● = im Cache.</div>
+    <div class="sub">GND- und PAR-Blätter ohne Nummer. ● = im Cache. Typen wie unter „Ebenen“.</div>
+    <div class="kinds">${KINDS.filter(([k]) => list.some((a) => a.kind === k)).map(([k, n]) =>
+      `<label><input type="checkbox" data-kind="${k}" ${kindsOn.has(k) ? 'checked' : ''}> ${n}</label>`).join('')}</div>
     <div class="tools"><input class="filter" type="search" placeholder="Filter" spellcheck="false">
       <button class="all">Alle</button><button class="none">Keine</button></div>
-    <div class="list">${list.map((a) => `<label class="${a.chart ? '' : 'na'}" data-n="${esc(a.name)}">
-      <input type="checkbox" ${a.chart ? '' : 'disabled'} ${batchSel.has(a.name) ? 'checked' : ''}>
+    <div class="list">${list.map((a) => `<label data-n="${esc(a.name)}" data-kind="${a.kind}">
+      <input type="checkbox" ${batchSel.has(a.name) ? 'checked' : ''}>
       <span>${esc(a.name)}</span><small>${a.code || ''}</small><i>${cached.has(a.name) ? '●' : ''}</i></label>`).join('')}</div>
     <div class="go"><button class="run">Erzeugen</button></div><div class="bar-wrap"><div class="pbar"><div></div></div><div class="ptext sub"></div></div>
     <div class="result"></div>`;
@@ -467,15 +485,27 @@ async function openBatch() {
     cb.onchange = () => { cb.checked ? batchSel.add(r.dataset.n) : batchSel.delete(r.dataset.n); count(); };
   });
   const visible = () => rows.filter((r) => r.style.display !== 'none' && !r.classList.contains('na'));
-  p.querySelector('.filter').oninput = (e) => {
-    const q = norm(e.target.value);
-    rows.forEach((r) => { r.style.display = !q || norm(r.textContent).includes(q) ? '' : 'none'; });
+  const refilter = () => {
+    const q = norm(p.querySelector('.filter').value);
+    rows.forEach((r) => {
+      const show = kindsOn.has(r.dataset.kind) && (!q || norm(r.textContent).includes(q));
+      r.style.display = show ? '' : 'none';
+      if (!show && batchSel.delete(r.dataset.n)) r.querySelector('input').checked = false;   // hidden = not selected
+    });
+    count();
   };
+  p.querySelector('.filter').oninput = refilter;
+  p.querySelectorAll('.kinds input').forEach((cb) => {
+    cb.onchange = () => {
+      cb.checked ? kindsOn.add(cb.dataset.kind) : kindsOn.delete(cb.dataset.kind);
+      store.set('kinds', [...kindsOn]); renderLayerPanel(); updateLabels(); refilter();
+    };
+  });
   p.querySelector('.all').onclick = () => { visible().forEach((r) => { r.querySelector('input').checked = true; batchSel.add(r.dataset.n); }); count(); };
   p.querySelector('.none').onclick = () => { visible().forEach((r) => { r.querySelector('input').checked = false; batchSel.delete(r.dataset.n); }); count(); };
   p.querySelector('.close').onclick = () => { p.classList.remove('open'); $('batch-btn').classList.remove('active'); };
   p.querySelector('.run').onclick = () => runBatch(p);
-  count();
+  refilter();
 }
 
 async function runBatch(p) {
@@ -505,7 +535,7 @@ async function runBatch(p) {
     return;
   }
   txt.textContent = `${names.length} Plätze, ${r.sheets.length} Blätter in ${secs} s (unveränderte aus dem Cache)`;
-  showSheets(res, 'set', r.sheets, '');
-  const cached = new Set(await invoke('cached_airfields', { name: info.name, numbered: true }));
+  showSheets(res, 'single', r.sheets, '');
+  const cached = new Set(await invoke('cached_airfields', { name: info.name, numbered: false }));
   p.querySelectorAll('.list label').forEach((l) => { l.querySelector('i').textContent = cached.has(l.dataset.n) ? '●' : ''; });
 }

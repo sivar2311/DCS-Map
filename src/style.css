@@ -90,3 +90,6 @@ option { background: #2a3138; color: var(--fg); }
 #batch .thumbs img:hover { border-color: var(--accent); }
 #batch .save { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
 #batch .save-out { flex-basis: 100%; word-break: break-all; }
+#layers small, #batch .kinds small { color: var(--muted); }
+#batch .kinds { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
+#batch .kinds label { display: flex; gap: 4px; align-items: center; cursor: pointer; }
