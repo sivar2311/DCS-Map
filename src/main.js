@@ -291,7 +291,7 @@ async function showInfo(a) {
     h += row('Daten', 'noch nicht vom Generator extrahiert');
   }
   h += '</table>';
-  h += `<div class="render"><button class="gen" title="schreibt nach preview/${info.name}/single">Karten erzeugen (Vorschau)</button>
+  h += `<div class="render"><button class="gen" title="schreibt nach preview/${info.name}/single">Karten erzeugen</button>
     <div class="gen-out"></div></div>`;
   $('info').innerHTML = h;
   $('info').classList.add('open');
@@ -409,7 +409,7 @@ async function renderCharts(a, btn, out) {
     out.innerHTML = `<div class="err">Fehlgeschlagen nach ${secs} s</div><pre>${esc(r.log)}</pre>`;
     return;
   }
-  showSheets(out, 'single', r.sheets, `${r.sheets.length} Blätter in ${secs} s (unveränderte kommen aus dem Cache)`);
+  showSheets(out, 'single', r.sheets, '');
 }
 
 // sheet viewer with paging (arrow buttons, ← →, Esc)
