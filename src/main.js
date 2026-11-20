@@ -164,15 +164,8 @@ function updateLabels() {
 // view: start view from the command line {center: [x, z] | ll: [lat, lon], zoom}
 async function openMap(name, view = null) {
   $('status').textContent = `${name} wird geladen …`;
-  const t = performance.now();
   info = await invoke('open_map', { name });
-  $('status').textContent = `${name}: ${info.blocks} Gelände-Blöcke, geladen in ${((performance.now() - t) / 1000).toFixed(1)} s`;
-  invoke('engine').then((e) => {          // generator engine per stage (DCS_CHARTS_ENGINE)
-    const rust = e.stages.filter(([, x]) => x === 'rust').map(([st]) => st);
-    const txt = !e.ok ? `Generator: ${e.message}` : `Generator: ${rust.length === e.stages.length ? 'Rust' : rust.length ? 'Rust (' + rust.join(', ') + '), sonst Python' : 'Python'}`;
-    $('status').title = txt;
-    $('status').textContent += ` · ${txt}`;
-  });
+  $('status').textContent = '';
   store.set('map', name);
   $('batch').classList.remove('open'); $('batch-btn').classList.remove('active'); batchSel = new Set();
   if (map) map.remove();
@@ -309,7 +302,7 @@ async function showInfo(a) {
   const cached = await invoke('cached_sheets', { name: info.name, numbered: false, airfield: a.name });
   if (cached.length && $('info').querySelector('.gen') === gen) {
     gen.textContent = 'Karten neu erzeugen';
-    showSheets($('info').querySelector('.gen-out'), 'single', cached, `${cached.length} Blätter aus dem Cache`);
+    showSheets($('info').querySelector('.gen-out'), 'single', cached, '');
   }
 }
 
@@ -390,7 +383,7 @@ window.__TAURI__.event.listen('chart-progress', (e) => {
 // thumbnails, preview and 'save as' below a finished run
 function showSheets(out, variant, sheets, note) {
   const stamp = Date.now();
-  out.innerHTML = `<div class="sub">${note}</div><div class="thumbs">`
+  out.innerHTML = (note ? `<div class="sub">${note}</div>` : '') + '<div class="thumbs">'
     + sheets.map((s, i) => `<img src="${sheetUrl(variant, s, stamp)}" title="${s}" data-i="${i}" loading="lazy">`).join('') + '</div>'
     + `<div class="save"><button class="save-btn">Speichern unter …</button>
        <label><input type="checkbox" class="save-svg"> mit SVG</label><div class="save-out sub"></div></div>`;
