@@ -413,7 +413,7 @@ fn cached_sheets(name: &str, numbered: bool) -> serde_json::Map<String, serde_js
 /// chart generator stages (docs/rust-port-plan.md): extraction, selection, GND, PAR
 pub const STAGES: [&str; 4] = ["extract", "select", "gnd", "par"];
 /// stages the Rust generator covers so far (checked against the Python reference with tools/compare_engines.py)
-pub const RUST_STAGES: [&str; 0] = [];
+pub const RUST_STAGES: [&str; 1] = ["extract"];
 
 /// engine choice: environment variable DCS_CHARTS_ENGINE = auto (default) | python | rust
 fn engine_mode() -> String {
@@ -461,9 +461,26 @@ fn run_charts(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, air
     if !eng.ok {
         return Err(eng.message);
     }
-    // all stages still run in the Python generator; Rust stages will be called here once they exist
     let root = repo_root();
-    let missing = airfields.iter().any(|a| !root.join("data").join(name).join(format!("{}.json", a.replace(' ', "_"))).exists());
+    let datafile = |a: &String| root.join("data").join(name).join(format!("{}.json", a.replace(' ', "_")));
+    let mut missing = airfields.iter().any(|a| !datafile(a).exists());
+    // extraction in Rust (dcs-charts, phase 2) for airfields without data; the drawing stays in Python
+    if missing && eng.stages.iter().any(|(st, e)| st == "extract" && e == "rust") {
+        let todo: Vec<&String> = airfields.iter().filter(|a| !datafile(a).exists()).collect();
+        let m = dcs_charts::extract::MapCtx::open(terrain, &root)?;
+        let t0 = std::time::Instant::now();
+        std::fs::create_dir_all(root.join("data").join(name)).map_err(|e| e.to_string())?;
+        for (k, a) in todo.iter().enumerate() {
+            let pct = 100 * k / todo.len().max(1);
+            let bar = "#".repeat(20 * k / todo.len().max(1));
+            let el = t0.elapsed().as_secs();
+            let _ = app.emit("chart-progress", format!("extract [{bar:<20}] {}/{}  {pct:3} %  {:02}:{:02} elapsed  {a}", k + 1, todo.len(), el / 60, el % 60));
+            let (disp, data) = dcs_charts::extract::extract_one(&m, a)?;
+            let f = root.join("data").join(name).join(format!("{}.json", disp.replace(' ', "_")));
+            std::fs::write(&f, serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        }
+        missing = airfields.iter().any(|a| !datafile(a).exists());
+    }
     let mut cmd = std::process::Command::new("python");
     cmd.current_dir(&root)
         .args(["-u", "build_charts.py", "--terrain"])

@@ -93,3 +93,5 @@ option { background: #2a3138; color: var(--fg); }
 #layers small, #batch .kinds small { color: var(--muted); }
 #batch .kinds { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
 #batch .kinds label { display: flex; gap: 4px; align-items: center; cursor: pointer; }
+/* the panels lie above the Leaflet zoom buttons (z-index 1000) */
+#layers { z-index: 1150; }

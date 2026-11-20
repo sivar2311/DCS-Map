@@ -300,10 +300,8 @@ async function showInfo(a) {
     h += row('Daten', 'noch nicht vom Generator extrahiert');
   }
   h += '</table>';
-  if (a.kind !== 'heli') {
-    h += `<div class="render"><button class="gen" title="build_charts.py --preview: schreibt nach preview/${info.name}, nicht nach kneeboards/">Karten erzeugen (Vorschau)</button>
-      <div class="gen-out"></div></div>`;
-  }
+  h += `<div class="render"><button class="gen" title="build_charts.py --preview: schreibt nach preview/${info.name}, nicht nach kneeboards/">Karten erzeugen (Vorschau)</button>
+    <div class="gen-out"></div></div>`;
   $('info').innerHTML = h;
   $('info').classList.add('open');
   $('info').querySelector('.close').onclick = () => $('info').classList.remove('open');
