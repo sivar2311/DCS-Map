@@ -3,6 +3,7 @@
 //! <layer> = a base style (render::STYLES) or a vector overlay (render::OVERLAYS)
 //! (on Windows the webview sees it as `http://tile.localhost/...`).
 
+mod home;
 mod render;
 
 use dcs_core::{projection, rn5, sup5, surface};
@@ -14,7 +15,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use surface::Surface;
 
-const DEFAULT_TERRAINS: &str = "C:/Program Files/DCS World/Mods/terrains";
 
 struct MapData {
     dir: PathBuf,
@@ -48,24 +48,31 @@ impl MapData {
 
 /// presets/<Map>.json of the chart project (the viewer lives in <repo>/viewer)
 fn preset(map: &str) -> serde_json::Value {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../presets").join(format!("{map}.json"));
-    std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(serde_json::Value::Null)
+    home::preset(map)
 }
 
-/// DCS flags whole grass airfields with the airfield bit (32), like pavement. The chart generator classifies
-/// every airfield (reports/<Map>/runway_review.json, 'grass'); for those, the box of their taxi network nodes
-/// (data/<Map>/<Airfield>.json) plus 600 m is drawn as grass. Maps without generator output keep bit 32 as is.
-fn grass_boxes(map: &str) -> Vec<[f64; 4]> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let read = |p: std::path::PathBuf| -> Option<serde_json::Value> { serde_json::from_slice(&std::fs::read(p).ok()?).ok() };
-    let Some(review) = read(root.join("reports").join(map).join("runway_review.json")) else { return vec![] };
-    let Some(obj) = review.as_object() else { return vec![] };
-    let mut out = Vec::new();
-    for (name, r) in obj {
-        if r.get("grass").and_then(|g| g.as_bool()) != Some(true) {
+/// grass-only airfields (chart selection 'grass') from the extracted data in data/<Map>
+fn grass_kinds(map: &str) -> HashMap<String, serde_json::Value> {
+    let mut out = HashMap::new();
+    for e in std::fs::read_dir(home::data_dir(map)).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.extension().is_none_or(|x| x != "json") {
             continue;
         }
-        let Some(d) = read(root.join("data").join(map).join(format!("{}.json", name.replace(' ', "_")))) else { continue };
+        let Some(d) = read_json(p.clone()) else { continue };
+        let Some(name) = d.get("airfield").and_then(|v| v.as_str()).map(String::from) else { continue };
+        if dcs_charts::select::review_entry(&d, 0.0, 0.0, false)["kind"] == "grass" {
+            out.insert(name, d);
+        }
+    }
+    out
+}
+
+/// DCS flags whole grass airfields with the airfield bit (32), like pavement. For airfields the extraction
+/// classified as grass, the box of their taxi network nodes plus 600 m is drawn as grass.
+fn grass_boxes(map: &str) -> Vec<[f64; 4]> {
+    let mut out = Vec::new();
+    for d in grass_kinds(map).values() {
         let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
         for n in d.get("nodes").and_then(|n| n.as_array()).into_iter().flatten() {
             let (Some(x), Some(z)) = (n.get("x").and_then(|v| v.as_f64()), n.get("z").and_then(|v| v.as_f64())) else { continue };
@@ -93,7 +100,7 @@ struct AppState {
 }
 
 fn terrains_dir() -> PathBuf {
-    std::env::var("DCS_TERRAINS").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(DEFAULT_TERRAINS))
+    home::terrains_dir()
 }
 
 fn load(state: &AppState, name: &str) -> Result<Arc<MapData>, String> {
@@ -263,13 +270,13 @@ fn airfields(name: String, state: tauri::State<AppState>) -> Vec<AirfieldInfo> {
     let Some(md) = state.maps.lock().unwrap().get(&name).cloned() else { return vec![] };
     let pre = preset(&name);
     let s = |k: &str, key: &str| pre.get(k).and_then(|v| v.get(key)).and_then(|v| v.as_str()).map(String::from);
-    let review = read_json(repo_root().join("reports").join(&name).join("runway_review.json")).unwrap_or_default();
+    let grass = grass_kinds(&name);
     let kinds = pre.get("general_map").and_then(|g| g.get("kinds")).and_then(|k| k.as_object()).cloned().unwrap_or_default();
     let kind_of = |code: &Option<String>, disp: &str, runway: bool| -> String {
         if !runway {
             return "heli".into();
         }
-        if review.get(disp).and_then(|r| r.get("grass")).and_then(|g| g.as_bool()) == Some(true) {
+        if grass.contains_key(disp) {
             return "grass".into();
         }
         if let Some(c) = code {
@@ -291,7 +298,7 @@ fn airfields(name: String, state: tauri::State<AppState>) -> Vec<AirfieldInfo> {
                     let code = s("icao", &disp).or_else(|| s("highway", &disp));
                     AirfieldInfo {
                         kind: kind_of(&code, &disp, a.runway),
-                        chart: review.get(&disp).and_then(|r| r.get("chart")).and_then(|c| c.as_bool()) == Some(true),
+                        chart: false,
                         code,
                         second_name: s("second_names", &disp),
                         internal: a.name,
@@ -312,16 +319,9 @@ fn airfields(name: String, state: tauri::State<AppState>) -> Vec<AirfieldInfo> {
 /// fingerprints.json); null for airfields the generator has not extracted
 #[tauri::command]
 fn airfield_details(name: String, airfield: String) -> serde_json::Value {
-    let root = repo_root();
-    let Some(d) = read_json(root.join("data").join(&name).join(format!("{}.json", airfield.replace(' ', "_")))) else {
+    let Some(d) = read_json(home::data_dir(&name).join(format!("{}.json", airfield.replace(' ', "_")))) else {
         return serde_json::Value::Null;
     };
-    let review = read_json(root.join("reports").join(&name).join("runway_review.json"))
-        .and_then(|r| r.get(&airfield).cloned())
-        .unwrap_or_default();
-    let sheets = read_json(root.join("reports").join(&name).join("fingerprints.json"))
-        .and_then(|f| f.get(&airfield).and_then(|a| a.get("sheets")).cloned())
-        .unwrap_or_default();
     let keep = ["name_a", "name_b", "length", "width", "grass", "length_source", "thr_a", "thr_b", "end_a", "end_b"];
     let runways: Vec<serde_json::Value> = d
         .get("runway_geometry")
@@ -335,8 +335,6 @@ fn airfield_details(name: String, airfield: String) -> serde_json::Value {
         "arp": d.get("airbase").map(|a| serde_json::json!([a.get("x"), a.get("z")])),
         "radio_mhz": d.get("radio_mhz"),
         "runways": runways,
-        "review": review,
-        "sheets": sheets,
     })
 }
 
@@ -397,7 +395,12 @@ struct RenderResult {
 
 /// cache variant: 'single' (unnumbered single sheets) or 'set' (numbered, batch)
 fn variant_dir(name: &str, numbered: bool) -> std::path::PathBuf {
-    repo_root().join("preview").join(name).join(if numbered { "set" } else { "single" })
+    let c = home::cache_dir(name);
+    if numbered {
+        c.join("set")
+    } else {
+        c
+    }
 }
 
 /// sheets per airfield in a cache variant (its fingerprints.json)
@@ -462,21 +465,22 @@ fn run_charts(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, air
         return Err(eng.message);
     }
     let root = repo_root();
-    let datafile = |a: &String| root.join("data").join(name).join(format!("{}.json", a.replace(' ', "_")));
+    let ddir = home::data_dir(name);
+    let datafile = |a: &String| ddir.join(format!("{}.json", a.replace(' ', "_")));
     let mut missing = airfields.iter().any(|a| !datafile(a).exists());
     // extraction in Rust (dcs-charts, phase 2) for airfields without data
     if missing && eng.stages.iter().any(|(st, e)| st == "extract" && e == "rust") {
         let todo: Vec<&String> = airfields.iter().filter(|a| !datafile(a).exists()).collect();
-        let m = dcs_charts::extract::MapCtx::open(terrain, &root)?;
+        let m = dcs_charts::extract::MapCtx::open(terrain, &home::home().dir)?;
         let t0 = std::time::Instant::now();
-        std::fs::create_dir_all(root.join("data").join(name)).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&ddir).map_err(|e| e.to_string())?;
         for (k, a) in todo.iter().enumerate() {
             let pct = 100 * k / todo.len().max(1);
             let bar = "#".repeat(20 * k / todo.len().max(1));
             let el = t0.elapsed().as_secs();
             let _ = app.emit("chart-progress", format!("extract [{bar:<20}] {}/{}  {pct:3} %  {:02}:{:02} elapsed  {a}", k + 1, todo.len(), el / 60, el % 60));
             let (disp, data) = dcs_charts::extract::extract_one(&m, a)?;
-            let f = root.join("data").join(name).join(format!("{}.json", disp.replace(' ', "_")));
+            let f = ddir.join(format!("{}.json", disp.replace(' ', "_")));
             std::fs::write(&f, serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         }
         missing = airfields.iter().any(|a| !datafile(a).exists());
@@ -488,7 +492,8 @@ fn run_charts(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, air
     cmd.current_dir(&root)
         .args(["-u", "build_charts.py", "--terrain"])
         .arg(terrain)
-        .args(["--types", "gnd", "park", "--preview"]);
+        .args(["--types", "gnd", "park", "--preview", "--out"])
+        .arg(variant_dir(name, numbered));
     if !numbered {
         cmd.arg("--unnumbered");
     }
@@ -531,16 +536,11 @@ fn run_charts(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, air
 /// airfields come from the cache (fingerprints)
 fn draw_rust(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, airfields: &[String], numbered: bool) -> Result<RenderResult, String> {
     use tauri::Emitter;
-    let root = repo_root();
-    let rj = |p: std::path::PathBuf| read_json(p).unwrap_or(serde_json::Value::Null);
-    let preset = rj(root.join("presets").join(format!("{name}.json")));
-    let charted: Vec<String> = rj(root.join("reports").join(name).join("runway_review.json"))
-        .as_object()
-        .map(|o| o.iter().filter(|(_, v)| v["chart"].as_bool() == Some(true)).map(|(k, _)| k.clone()).collect())
-        .unwrap_or_default();
-    let year = preset.get("mission_date").and_then(|v| v.as_str()).and_then(dcs_core::magvar::decimal_year);
+    let preset = home::preset(name);
+    let charted: Vec<String> = vec![];
+    let year = home::map_date(name).0.as_deref().and_then(dcs_core::magvar::decimal_year);
     let models = dcs_core::magvar::cof_path(terrain).and_then(|p| dcs_core::magvar::load(&p));
-    let datadir = root.join("data").join(name);
+    let datadir = home::data_dir(name);
     let out = variant_dir(name, numbered);
     let job = dcs_charts::output::Job {
         map: name,
@@ -610,11 +610,54 @@ fn cached_sheets(name: String, numbered: bool, airfield: String) -> Vec<String> 
         .collect()
 }
 
+/// settings: DCS installation (configured or found), data folder, fallback to %LOCALAPPDATA%
+#[tauri::command]
+fn settings() -> serde_json::Value {
+    let h = home::home();
+    serde_json::json!({
+        "dcs": home::dcs_dir().map(|d| d.to_string_lossy().to_string()),
+        "configured": home::config().get("dcs").cloned(),
+        "home": h.dir.to_string_lossy(),
+        "fallback": h.fallback,
+    })
+}
+
+/// set the DCS installation folder (empty: find it automatically)
+#[tauri::command]
+fn set_dcs_dir(path: String, state: tauri::State<AppState>) -> Result<(), String> {
+    let mut c = home::config();
+    if path.trim().is_empty() {
+        c.as_object_mut().unwrap().remove("dcs");
+    } else if home::is_dcs_dir(path.trim()) {
+        c["dcs"] = serde_json::json!(path.trim());
+    } else {
+        return Err("Kein DCS-Ordner: Mods\terrains fehlt".into());
+    }
+    home::save_config(&c)?;
+    *state.terrains.lock().unwrap() = home::terrains_dir();
+    state.maps.lock().unwrap().clear();
+    Ok(())
+}
+
+/// reference date of the magnetic variation of a map: {date, preset}
+#[tauri::command]
+fn map_date(name: String) -> serde_json::Value {
+    let (d, p) = home::map_date(&name);
+    serde_json::json!({"date": d, "preset": p})
+}
+
+/// own date of a map (None: back to the preset date)
+#[tauri::command]
+fn set_map_date(name: String, date: Option<String>) -> Result<(), String> {
+    let pre = home::map_date(&name).1;
+    home::set_map_date(&name, date.as_deref().filter(|d| Some(d.to_string()) != pre))
+}
+
 /// folder dialog; None when cancelled
 #[tauri::command]
-async fn pick_folder(app: tauri::AppHandle, start: Option<String>) -> Option<String> {
+async fn pick_folder(app: tauri::AppHandle, start: Option<String>, title: Option<String>) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
-    let mut d = app.dialog().file().set_title("Karten speichern in …");
+    let mut d = app.dialog().file().set_title(title.unwrap_or_else(|| "Karten speichern in …".into()));
     if let Some(s) = start.filter(|s| std::path::Path::new(s).is_dir()) {
         d = d.set_directory(s);
     }
@@ -677,7 +720,7 @@ fn preview_response(path: &str) -> tauri::http::Response<Vec<u8>> {
     let ok = parts.len() == 4
         && (parts[2] == "set" || parts[2] == "single")
         && parts.iter().all(|p| !p.is_empty() && !p.contains("..") && !p.contains('\\'));
-    let file = ok.then(|| repo_root().join("preview").join(parts[1]).join(parts[2]).join("png").join(parts[3]));
+    let file = ok.then(|| variant_dir(parts[1], parts[2] == "set").join("png").join(parts[3]));
     match file.and_then(|f| std::fs::read(f).ok()) {
         Some(b) => tauri::http::Response::builder()
             .header("Content-Type", "image/png")
@@ -746,7 +789,7 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler![list_maps, open_map, map_layers, to_ll, from_ll, towns, navaids, airfields, airfield_details, render_charts, render_batch, cached_airfields,
-            cached_sheets, engine, pick_folder, save_charts, start_args])
+            cached_sheets, engine, pick_folder, settings, set_dcs_dir, map_date, set_map_date, save_charts, start_args])
         .run(tauri::generate_context!())
         .expect("error while running the DCS map viewer");
 }

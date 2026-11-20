@@ -241,6 +241,7 @@ function toggleMeasure() {
 }
 
 async function init() {
+  $('settings-btn').onclick = () => openSettings();
   const maps = await invoke('list_maps');
   const sel = $('map-select');
   sel.innerHTML = maps.map((m) => `<option>${m}</option>`).join('');
@@ -260,7 +261,7 @@ async function init() {
     if (e.key === 'm' || e.key === 'M') toggleMeasure();
   });
   if (maps.length) openMap(sel.value, args);
-  else $('status').textContent = 'Keine DCS-Karten gefunden (DCS_TERRAINS setzen)';
+  else { $('status').textContent = NO_DCS; openSettings(); }
 }
 init();
 
@@ -291,11 +292,12 @@ async function showInfo(a) {
     h += row('Daten', 'noch nicht vom Generator extrahiert');
   }
   h += '</table>';
-  h += `<div class="render"><button class="gen" title="schreibt nach preview/${info.name}/single">Karten erzeugen</button>
+  h += `<div class="render">${dateField()}<button class="gen" title="schreibt nach preview/${info.name}/single">Karten erzeugen</button>
     <div class="gen-out"></div></div>`;
   $('info').innerHTML = h;
   $('info').classList.add('open');
   $('info').querySelector('.close').onclick = () => $('info').classList.remove('open');
+  bindDate($('info'));
   const gen = $('info').querySelector('.gen');
   if (gen) gen.onclick = () => renderCharts(a, gen, $('info').querySelector('.gen-out'));
   // sheets already in the cache: show them at once (the button renders them again if anything changed)
@@ -409,6 +411,7 @@ async function renderCharts(a, btn, out) {
     out.innerHTML = `<div class="err">Fehlgeschlagen nach ${secs} s</div><pre>${esc(r.log)}</pre>`;
     return;
   }
+  if (!details[a.name]) { delete details[a.name]; showInfo(a); return; }   // data were just extracted: show them
   showSheets(out, 'single', r.sheets, '');
 }
 
@@ -459,6 +462,66 @@ async function saveCharts(numbered, sheets, out) {
   }
 }
 
+// ---------------------------------------------------------------- reference date of the magnetic variation, per map
+// (default: mission_date of the preset); shown where sheets are made, stored in config.json
+function dateField() {
+  return `<div class="mdate"><span title="Bezugsdatum der Missweisung (magnetische Kurse, VAR im Nordpfeil)">Missweisung zum</span>
+    <input type="date" class="mdate-in"><button class="mdate-reset" title="Datum aus dem Preset">↺</button></div>`;
+}
+async function bindDate(root) {
+  const inp = root.querySelector('.mdate-in'), rst = root.querySelector('.mdate-reset');
+  if (!inp) return;
+  const load = async () => {
+    const d = await invoke('map_date', { name: info.name });
+    inp.value = d.date || '';
+    rst.disabled = !d.preset || d.date === d.preset;
+    rst.title = d.preset ? `Datum aus dem Preset: ${d.preset}` : 'kein Datum im Preset';
+  };
+  inp.onchange = async () => { await invoke('set_map_date', { name: info.name, date: inp.value || null }); load(); };
+  rst.onclick = async () => { await invoke('set_map_date', { name: info.name, date: null }); load(); };
+  load();
+}
+
+// ---------------------------------------------------------------- settings: DCS installation, data folder
+const NO_DCS = 'DCS nicht gefunden: unter „Einstellungen“ den DCS-Ordner wählen';
+async function openSettings() {
+  const p = $('settings');
+  const s = await invoke('settings');
+  p.innerHTML = `<div class="box"><div class="head"><b>Einstellungen</b><button class="close" title="Schließen">×</button></div>
+    <label class="sub">DCS-Installation (Ordner mit Mods\\terrains)</label>
+    <div class="row"><input class="dcs" type="text" spellcheck="false" value="${esc(s.configured || s.dcs || '')}" placeholder="nicht gefunden">
+      <button class="browse">Durchsuchen …</button></div>
+    <div class="sub">${s.configured ? 'Selbst gewählt.' : s.dcs ? 'Automatisch gefunden.' : 'Nicht gefunden: bitte wählen.'}
+      Leer lassen = automatisch suchen.</div>
+    <label class="sub">Datenordner (Einstellungen, Presets, extrahierte Daten, erzeugte Blätter)</label>
+    <div class="path">${esc(s.home)}</div>
+    ${s.fallback ? '<div class="warn">Der Ordner des Programms ist nicht beschreibbar (z. B. unter C:\\Program Files): die Daten liegen deshalb hier.</div>' : ''}
+    <div class="err"></div>
+    <div class="go"><button class="save">Übernehmen</button></div></div>`;
+  p.classList.add('open');
+  const close = () => p.classList.remove('open');
+  p.querySelector('.close').onclick = close;
+  p.querySelector('.browse').onclick = async () => {
+    const d = await invoke('pick_folder', { start: p.querySelector('.dcs').value || null, title: 'DCS-Installation wählen' });
+    if (d) p.querySelector('.dcs').value = d;
+  };
+  p.querySelector('.save').onclick = async () => {
+    try {
+      await invoke('set_dcs_dir', { path: p.querySelector('.dcs').value });
+    } catch (e) {
+      p.querySelector('.err').textContent = String(e);
+      return;
+    }
+    close();
+    const maps = await invoke('list_maps');
+    const sel = $('map-select');
+    const cur = sel.value;
+    sel.innerHTML = maps.map((m) => `<option>${m}</option>`).join('');
+    if (maps.length) { sel.value = maps.includes(cur) ? cur : maps[0]; openMap(sel.value); }
+    else $('status').textContent = NO_DCS;
+  };
+}
+
 // ---------------------------------------------------------------- sheet menu: several airfields at once, numbered
 let batchSel = new Set();
 async function openBatch() {
@@ -477,8 +540,9 @@ async function openBatch() {
     <div class="list">${list.map((a) => `<label data-n="${esc(a.name)}" data-kind="${a.kind}">
       <input type="checkbox" ${batchSel.has(a.name) ? 'checked' : ''}>
       <span>${esc(a.name)}</span><small>${a.code || ''}</small><i>${cached.has(a.name) ? '●' : ''}</i></label>`).join('')}</div>
-    <div class="go"><button class="run">Erzeugen</button></div><div class="bar-wrap"><div class="pbar"><div></div></div><div class="ptext sub"></div></div>
+    ${dateField()}<div class="go"><button class="run">Erzeugen</button></div><div class="bar-wrap"><div class="pbar"><div></div></div><div class="ptext sub"></div></div>
     <div class="result"></div>`;
+  bindDate(p);
   const rows = [...p.querySelectorAll('.list label')];
   const count = () => { p.querySelector('.run').textContent = `Erzeugen (${batchSel.size})`; p.querySelector('.run').disabled = !batchSel.size; };
   rows.forEach((r) => {

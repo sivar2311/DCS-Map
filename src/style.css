@@ -95,3 +95,20 @@ option { background: #2a3138; color: var(--fg); }
 #batch .kinds label { display: flex; gap: 4px; align-items: center; cursor: pointer; }
 /* the panels lie above the Leaflet zoom buttons (z-index 1000) */
 #layers { z-index: 1150; }
+
+/* magnetic variation date (info box, sheet menu) */
+.mdate { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin: 6px 0; }
+.mdate input { flex: 1; background: #0e1114; color: inherit; border: 1px solid #3c4650; border-radius: 3px; padding: 2px 4px; color-scheme: dark; }
+.mdate button { padding: 0 6px; }
+/* settings dialog */
+#settings { position: absolute; inset: 0; z-index: 2000; display: none; background: rgba(0, 0, 0, 0.45); }
+#settings.open { display: flex; align-items: center; justify-content: center; }
+#settings .box { width: 520px; background: #14181c; border: 1px solid #3c4650; border-radius: 6px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+#settings .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+#settings .row { display: flex; gap: 6px; }
+#settings .row input { flex: 1; background: #0e1114; color: inherit; border: 1px solid #3c4650; border-radius: 3px; padding: 4px 6px; }
+#settings .sub { color: var(--muted); font-size: 12px; }
+#settings .path { font-family: monospace; font-size: 12px; word-break: break-all; }
+#settings .warn { color: var(--accent); font-size: 12px; }
+#settings .err { color: #e06060; font-size: 12px; min-height: 1em; }
+#settings .go { display: flex; justify-content: flex-end; }

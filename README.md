@@ -13,7 +13,9 @@ npm install          # Tauri CLI and Leaflet (copied to src/vendor)
 npm run dev          # build and start
 ```
 
-The terrains folder defaults to `C:/Program Files/DCS World/Mods/terrains`; set `DCS_TERRAINS` to change it.
+The DCS installation is found automatically (config, `DCS_TERRAINS`, registry, usual folders) and can be set under *Einstellungen*.
+
+**Data folder** (shown under *Einstellungen*): next to the exe, or `%LOCALAPPDATA%\DCS Map Viewer` when that folder is not writable (`DCS_VIEWER_HOME` overrides it). It holds `config.json` (DCS folder, date per map), `presets\` (shipped in the exe, written when missing, editable), `data\<Map>\` (extracted airfields) and `cache\<Map>\` (sheets: `png\`, `svg\`, `reportsingerprints.json`).
 
 ## How it works
 
@@ -32,7 +34,7 @@ The file formats are documented in the repository's `AGENTS.md`. The Rust reader
 - Toggleable layers (remembered): ME map layers, place names (`towns.lua`), navaids (`beacons.lua`, without ILS/PRMG).
 - Airfields from `AirfieldsTaxiways/*.rn5` (centre of the runway edges), names and codes from `presets/<Map>.json`, symbols as on the general map (plus grass strips and heliports); code from zoom 6, name from zoom 9, runway designators from zoom 11. Click: info box with elevation, runways, frequencies and chart sheets (from the chart generator's `data/` and `reports/`, where extracted).
 - Search (Ctrl+F): airfields by name, ICAO code or internal name, and place names; jumps there.
-- Charts: the info box renders one airfield unnumbered (`GND_UGKO_Kutaisi_P1`, header `GND · P1/2`); the sheet menu (*Blätter erstellen*) renders several airfields numbered as in the chart set. Both run `build_charts.py --preview` into the cache `preview/<Map>/single` and `preview/<Map>/set` (own fingerprints: unchanged airfields are not rendered again; `kneeboards/` and `reports/<Map>` stay untouched), show progress, a sheet viewer with paging (← →) and *Speichern unter …* (PNG, optionally SVG) into a folder of your choice.
+- Charts: the info box (one airfield; sheets already in the cache are shown at once) and the sheet menu (*Blätter erstellen*, several airfields) draw unnumbered sheets in Rust (dcs-charts) into `cache\<Map>\` (fingerprints: unchanged airfields are not drawn again), with a sheet viewer with paging (← →) and *Speichern unter …* (PNG, optionally SVG). Both show the reference date of the magnetic variation of the map (default: `mission_date` of the preset; stored per map in `config.json`). `DCS_CHARTS_ENGINE=python` runs `build_charts.py --preview` instead (development).
 - Cursor position as lat/lon and DCS x/z.
 - Measure (M): distance in km and NM, true bearing.
 
