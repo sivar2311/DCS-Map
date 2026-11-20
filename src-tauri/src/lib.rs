@@ -23,6 +23,8 @@ struct MapData {
     projection: Option<Projection>,
     /// Mission Editor vector map, read on first use
     layers: OnceLock<HashMap<&'static str, sup5::Layer>>,
+    /// boxes (min x, min z, max x, max z) of airfields the chart generator classified as grass
+    grass: Vec<[f64; 4]>,
 }
 
 impl MapData {
@@ -51,6 +53,32 @@ fn preset(map: &str) -> serde_json::Value {
     std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(serde_json::Value::Null)
 }
 
+/// DCS flags whole grass airfields with the airfield bit (32), like pavement. The chart generator classifies
+/// every airfield (reports/<Map>/runway_review.json, 'grass'); for those, the box of their taxi network nodes
+/// (data/<Map>/<Airfield>.json) plus 600 m is drawn as grass. Maps without generator output keep bit 32 as is.
+fn grass_boxes(map: &str) -> Vec<[f64; 4]> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |p: std::path::PathBuf| -> Option<serde_json::Value> { serde_json::from_slice(&std::fs::read(p).ok()?).ok() };
+    let Some(review) = read(root.join("reports").join(map).join("runway_review.json")) else { return vec![] };
+    let Some(obj) = review.as_object() else { return vec![] };
+    let mut out = Vec::new();
+    for (name, r) in obj {
+        if r.get("grass").and_then(|g| g.as_bool()) != Some(true) {
+            continue;
+        }
+        let Some(d) = read(root.join("data").join(map).join(format!("{}.json", name.replace(' ', "_")))) else { continue };
+        let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        for n in d.get("nodes").and_then(|n| n.as_array()).into_iter().flatten() {
+            let (Some(x), Some(z)) = (n.get("x").and_then(|v| v.as_f64()), n.get("z").and_then(|v| v.as_f64())) else { continue };
+            b = [b[0].min(x), b[1].min(z), b[2].max(x), b[3].max(z)];
+        }
+        if b[0] <= b[2] {
+            out.push([b[0] - 600., b[1] - 600., b[2] + 600., b[3] + 600.]);
+        }
+    }
+    out
+}
+
 fn me_map_overrides(map: &str) -> HashMap<String, String> {
     preset(map)
         .get("me_map_layers")
@@ -77,7 +105,8 @@ fn load(state: &AppState, name: &str) -> Result<Arc<MapData>, String> {
     let path = dir.join("surface").join(format!("{name}.surface5"));
     let surface = Surface::open(path.to_str().unwrap()).map_err(|e| format!("{}: {e}", path.display()))?;
     let projection = Projection::fit(&projection::beacon_samples(dir.to_str().unwrap()));
-    let md = Arc::new(MapData { dir, surface, projection, layers: OnceLock::new() });
+    let grass = grass_boxes(name);
+    let md = Arc::new(MapData { dir, surface, projection, layers: OnceLock::new(), grass });
     state.maps.lock().unwrap().insert(name.to_string(), md.clone());
     Ok(md)
 }
@@ -140,6 +169,42 @@ fn to_ll(name: String, x: f64, z: f64, state: tauri::State<AppState>) -> Option<
     md.projection.as_ref().map(|p| p.to_ll(x, z))
 }
 
+/// command line: --map <Map> --center <x>,<z> | --ll <lat>,<lon> --zoom <n> --style <style> --layers <a,b,...>
+#[derive(Serialize, Default)]
+struct StartArgs {
+    map: Option<String>,
+    center: Option<(f64, f64)>,
+    ll: Option<(f64, f64)>,
+    zoom: Option<u32>,
+    style: Option<String>,
+    layers: Option<Vec<String>>,
+}
+
+#[tauri::command]
+fn start_args() -> StartArgs {
+    let a: Vec<String> = std::env::args().collect();
+    let get = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
+    let pair = |v: Option<String>| -> Option<(f64, f64)> {
+        let v = v?;
+        let (p, q) = v.split_once(',')?;
+        Some((p.trim().parse().ok()?, q.trim().parse().ok()?))
+    };
+    StartArgs {
+        map: get("--map"),
+        center: pair(get("--center")),
+        ll: pair(get("--ll")),
+        zoom: get("--zoom").and_then(|v| v.parse().ok()),
+        style: get("--style"),
+        layers: get("--layers").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()),
+    }
+}
+
+#[tauri::command]
+fn from_ll(name: String, lat: f64, lon: f64, state: tauri::State<AppState>) -> Option<(f64, f64)> {
+    let md = state.maps.lock().unwrap().get(&name)?.clone();
+    md.projection.as_ref().map(|p| p.from_ll(lat, lon))
+}
+
 #[derive(Serialize)]
 struct Place {
     name: String,
@@ -174,11 +239,13 @@ struct Navaid {
     name: String,
     freq_mhz: f64,
     channel: Option<u32>,
+    /// beacons.lua direction in degrees (localizers: beam direction out to the approach = landing course + 180)
+    direction: Option<f64>,
     x: f64,
     z: f64,
 }
 
-/// navaids of beacons.lua (without the ILS and PRMG parts)
+/// navaids of beacons.lua (glide slopes included: they mark the touchdown end for the localizer symbol)
 #[tauri::command]
 fn navaids(name: String, state: tauri::State<AppState>) -> Vec<Navaid> {
     let Some(md) = state.maps.lock().unwrap().get(&name).cloned() else { return vec![] };
@@ -190,12 +257,11 @@ fn navaids(name: String, state: tauri::State<AppState>) -> Vec<Navaid> {
         re.captures(e).map(|c| c[1].trim().to_string())
     };
     let pos = regex::Regex::new(r"position\s*=\s*\{\s*([-\d.]+),\s*[-\d.]+,\s*([-\d.]+)").unwrap();
-    txt.split("};")
+    // entries end with '};' on a line of its own ('position = { … };' must not split them)
+    let end = regex::Regex::new(r"\n\s*\};").unwrap();
+    end.split(&txt)
         .filter_map(|e| {
             let kind = field(e, "type")?.trim_start_matches("BEACON_TYPE_").to_string();
-            if kind.starts_with("ILS") || kind.starts_with("PRMG") {
-                return None;
-            }
             let p = pos.captures(e)?;
             let unq = |s: String| s.trim_start_matches("_(").trim_end_matches(')').trim_matches('\'').trim_matches('"').to_string();
             Some(Navaid {
@@ -204,6 +270,7 @@ fn navaids(name: String, state: tauri::State<AppState>) -> Vec<Navaid> {
                 name: field(e, "display_name").map(unq).unwrap_or_default(),
                 freq_mhz: field(e, "frequency")?.parse::<f64>().ok()? / 1e6,
                 channel: field(e, "channel").and_then(|v| v.parse().ok()),
+                direction: field(e, "direction").and_then(|v| v.parse().ok()),
                 x: p[1].parse().ok()?,
                 z: p[2].parse().ok()?,
             })
@@ -231,7 +298,7 @@ fn tile_response(state: &AppState, path: &str) -> tauri::http::Response<Vec<u8>>
     let Ok(md) = load(state, name) else { return bad(404) };
     let t = std::time::Instant::now();
     let (pm, triangles) = if render::STYLES.contains(&layer) {
-        let (pm, st) = render::render_tile(&md.surface, layer, z, x, y);
+        let (pm, st) = render::render_tile(&md.surface, &md.grass, layer, z, x, y);
         (pm, st.triangles)
     } else if render::OVERLAYS.contains(&layer) {
         let Some(l) = md.layers().get(layer) else { return bad(404) };
@@ -263,7 +330,7 @@ pub fn run() {
                 responder.respond(tile_response(&state, &path));
             });
         })
-        .invoke_handler(tauri::generate_handler![list_maps, open_map, map_layers, to_ll, towns, navaids])
+        .invoke_handler(tauri::generate_handler![list_maps, open_map, map_layers, to_ll, from_ll, towns, navaids, start_args])
         .run(tauri::generate_context!())
         .expect("error while running the DCS map viewer");
 }

@@ -34,6 +34,12 @@ fn tile_box(zoom: u32, tx: i64, ty: i64) -> (f64, f64, f64, f64, f64) {
 
 const WATER: u32 = 0b111;
 
+/// airfield surface (bit 32) counts as pavement only without a land cover bit: DCS also flags whole grass
+/// airfields with bit 32, there together with field (128), forest (1024) or settlement (64)
+fn paved(t: u32) -> bool {
+    t & 32 != 0 && t & (64 | 128 | 1024) == 0
+}
+
 /// base colour of a triangle for a style; `h` = mean height (m), `sh` = hillshade (0 = shadow, 1 = flat, 1.3 = lit)
 fn colour(style: &str, t: u32, h: f64, sh: f64) -> [f32; 3] {
     let water = t & WATER != 0;
@@ -41,7 +47,7 @@ fn colour(style: &str, t: u32, h: f64, sh: f64) -> [f32; 3] {
         "memap" => {
             let c = if water {
                 [170., 205., 235.]
-            } else if t & 32 != 0 {
+            } else if paved(t) {
                 [165., 165., 165.]
             } else if t & 64 != 0 {
                 [236., 222., 206.]
@@ -58,14 +64,14 @@ fn colour(style: &str, t: u32, h: f64, sh: f64) -> [f32; 3] {
                 return [160., 200., 235.];
             }
             let c = hypso(h);
-            let c = if t & 32 != 0 { [150., 150., 150.] } else if t & 64 != 0 { mix(c, [215., 190., 170.], 0.5) } else if t & 1024 != 0 { mix(c, [120., 170., 110.], 0.35) } else { c };
+            let c = if paved(t) { [150., 150., 150.] } else if t & 64 != 0 { mix(c, [215., 190., 170.], 0.5) } else if t & 1024 != 0 { mix(c, [120., 170., 110.], 0.35) } else { c };
             let k = (0.6 + 0.4 * sh) as f32;
             [c[0] * k, c[1] * k, c[2] * k]
         }
         "chart" => {
             if water {
                 [215., 232., 245.]
-            } else if t & 32 != 0 {
+            } else if paved(t) {
                 [170., 170., 170.]
             } else {
                 [255., 255., 255.]
@@ -74,7 +80,7 @@ fn colour(style: &str, t: u32, h: f64, sh: f64) -> [f32; 3] {
         _ => {
             let c = if water {
                 [150., 195., 235.] // sea, lake, river
-            } else if t & 32 != 0 {
+            } else if paved(t) {
                 [120., 120., 120.] // runway, apron
             } else if t & 16 != 0 {
                 [110., 100., 100.] // rail
@@ -139,7 +145,8 @@ pub struct Stats {
 }
 
 /// opaque base tile of a style (transparent where the terrain has no data), as premultiplied RGBA
-pub fn render_tile(s: &Surface, style: &str, zoom: u32, tx: i64, ty: i64) -> (Pixmap, Stats) {
+/// `grass`: boxes of grass airfields (see lib.rs grass_boxes); their airfield bit is drawn as field
+pub fn render_tile(s: &Surface, grass: &[[f64; 4]], style: &str, zoom: u32, tx: i64, ty: i64) -> (Pixmap, Stats) {
     let (x0, z0, x1, z1, m) = tile_box(zoom, tx, ty);
     let mut buf = vec![0u8; TILE * TILE * 4];
     let mut st = Stats { blocks: 0, triangles: 0 };
@@ -157,7 +164,14 @@ pub fn render_tile(s: &Surface, style: &str, zoom: u32, tx: i64, ty: i64) -> (Pi
             continue;
         }
         st.blocks += 1;
+        let gb: Vec<&[f64; 4]> = grass.iter().filter(|g| !(bl.maxx < g[0] || bl.minx > g[2] || bl.maxz < g[1] || bl.minz > g[3])).collect();
         s.for_each_triangle(bl, |t, p| {
+            let t = if t & 32 != 0 && !gb.is_empty() {
+                let (cx, cz) = ((p[0][0] + p[1][0] + p[2][0]) / 3., (p[0][2] + p[1][2] + p[2][2]) / 3.);
+                if gb.iter().any(|g| cx >= g[0] && cx <= g[2] && cz >= g[1] && cz <= g[3]) { (t & !32) | 128 } else { t }
+            } else {
+                t
+            };
             // pixel coords: px east, py south
             let px = [(p[0][2] - z0) / m, (p[1][2] - z0) / m, (p[2][2] - z0) / m];
             let py = [(x1 - p[0][0]) / m, (x1 - p[1][0]) / m, (x1 - p[2][0]) / m];

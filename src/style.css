@@ -20,5 +20,8 @@ option { background: #2a3138; color: var(--fg); }
 .town-label { background: none; border: 0; box-shadow: none; padding: 0; font: 600 11px "Segoe UI", sans-serif; color: #333;
   text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff; white-space: nowrap; }
 .town-label::before, .navaid-label::before { display: none; }
-.navaid-label { background: rgba(255,255,255,.85); border: 1px solid #2a5a9a; color: #1a3a6a; padding: 0 3px; box-shadow: none;
-  font: 600 10px Consolas, monospace; white-space: nowrap; }
+.navaid { background: none; border: 0; }
+.navaid svg { position: absolute; left: 0; top: 0; }
+.navaid-label { position: absolute; left: 30px; top: 2px; background: rgba(255,255,255,.88); border: 1px solid #1b3f8f; color: #1b3f8f;
+  padding: 0 3px; font: 600 10px/1.15 Consolas, monospace; white-space: nowrap; }
+.navaid-label small { font-weight: 400; font-size: 9px; }

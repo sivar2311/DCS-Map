@@ -34,3 +34,17 @@ The file formats are documented in the repository's `AGENTS.md`. The Rust reader
 - Measure (M): distance in km and NM, true bearing.
 
 Planned: airfields and buildings, rendering charts from the viewer, CLI commands for agents (`viewer.exe render-area|sample|charts`), tile cache.
+
+## Command line
+
+```
+dcs-map-viewer.exe --map GermanyColdWar --ll 53.630,9.988 --zoom 12 --style memap --layers water,roads,borders,navaids
+```
+
+| Option | Meaning |
+|---|---|
+| `--map` | terrain folder name |
+| `--ll <lat>,<lon>` or `--center <x>,<z>` | map centre (WGS84 or DCS grid metres) |
+| `--zoom <n>` | zoom level, 0 = 8192 m/px … 15 = 0.25 m/px |
+| `--style` | `landuse`, `memap`, `topo`, `chart` |
+| `--layers` | comma list: `water`, `towns`, `power`, `rail`, `roads`, `borders`, `mgrs`, `lines`, `placenames`, `navaids` |

@@ -67,6 +67,27 @@ function renderLayerPanel() {
   });
 }
 
+// Localizer feather tip: the antenna stands beyond the far end of the runway; the feather starts at the
+// touchdown end. beacons.lua 'direction' is the beam direction from the antenna out to the approach
+// (landing course + 180; checked on all maps: the glide slope always lies in that direction).
+// The touchdown end comes from the glide slope antenna of the same approach (0.5 to 6 km along the beam,
+// less than 300 m to the side, same callsign preferred), projected onto the beam axis.
+function locTip(n) {
+  const a = n.direction * Math.PI / 180, ux = Math.cos(a), uz = Math.sin(a);   // beam direction, x north, z east
+  let best = null;
+  for (const g of navs) {
+    if (!g.kind.endsWith('GLIDESLOPE')) continue;
+    const dx = g.x - n.x, dz = g.z - n.z;
+    const along = dx * ux + dz * uz, side = Math.abs(-dx * uz + dz * ux);
+    if (along < 500 || along > 6000 || side > 300) continue;
+    // same callsign as the localizer first (runways with ILS both ways have two glide slopes on the axis;
+    // the reciprocal one stands near this localizer), otherwise the farthest one
+    const score = (g.callsign === n.callsign ? 1e6 : 0) + along;
+    if (!best || score > best.score) best = { along, side, score };
+  }
+  return best ? [n.x + ux * best.along, n.z + uz * best.along] : [n.x, n.z];
+}
+
 // labels: only those in view, at a zoom where they do not clutter
 function updateLabels() {
   if (!map) return;
@@ -85,14 +106,54 @@ function updateLabels() {
   };
   show('placenames', 7, places, (p) => L.tooltip({ permanent: true, direction: 'center', className: 'town-label', interactive: false })
     .setLatLng([p.x, p.z]).setContent(p.name));
-  show('navaids', 5, navs, (n) => {
+  // navaid labels: greedy, a label that would overlap one already placed is left out (the symbol stays)
+  const boxes = [];
+  const free = (n, w, h) => {
+    const p = map.latLngToContainerPoint([n.x, n.z]);
+    const b = [p.x + 28, p.y - 12, p.x + 30 + w, p.y - 12 + h];
+    if (boxes.some((c) => b[0] < c[2] && c[0] < b[2] && b[1] < c[3] && c[1] < b[3])) return false;
+    boxes.push(b); return true;
+  };
+  // major navaids first, so that they keep their labels
+  const rank = (k) => (/VOR|TACAN|RSBN|DME/.test(k) ? 0 : k.endsWith('LOCALIZER') ? 1 : k.startsWith('ILS') ? 3 : 2);
+  const sorted = navs.filter((n) => !n.kind.endsWith('GLIDESLOPE')).sort((a, b) => rank(a.kind) - rank(b.kind));
+  show('navaids', 5, sorted, (n) => {
     const f = n.channel ? `${n.channel}X` : (n.freq_mhz < 2 ? `${(n.freq_mhz * 1000).toFixed(0)} kHz` : n.freq_mhz.toFixed(2));
-    return L.tooltip({ permanent: true, direction: 'right', offset: [6, 0], className: 'navaid-label', interactive: false })
-      .setLatLng([n.x, n.z]).setContent(`△ ${n.callsign} ${f} ${n.kind}`);
+    const kind = n.kind.replaceAll('_', ' ').replace('AIRPORT ', '');
+    const loc = NavSym.isLoc(n.kind) && n.direction != null;
+    const label = `<span class="navaid-label">${n.callsign} ${f}<br><small>${n.name ? n.name + ' ' : ''}${kind}</small></span>`;
+    const text = `${n.callsign} ${f}`, sub = `${n.name ? n.name + ' ' : ''}${kind}`;
+    const wantLabel = (z >= 9 || !loc) && free(n, 6.2 * Math.max(text.length, sub.length * 0.85) + 8, 26);
+    if (loc) {
+      // feather in map coordinates: tip at the touchdown end, tail out along the beam ('direction' is a
+      // bearing clockwise from grid north = DCS x; on screen north is -y and east (DCS z) is +x)
+      const tip = locTip(n), tp = map.latLngToContainerPoint(tip);
+      const b = n.direction * Math.PI / 180, d = [Math.sin(b), -Math.cos(b)], nr = [Math.cos(b), Math.sin(b)];
+      // tip at the threshold: the glide slope antenna stands about 300 m behind it, on the runway
+      const mpx = info.top_mpp / 2 ** map.getZoom(), off = 300 / mpx;
+      const P = (along, side) => map.containerPointToLatLng([tp.x + d[0] * (along + off) + nr[0] * side, tp.y + d[1] * (along + off) + nr[1] * side]);
+      // 9 km long (approach sector as on charts), 60 to 600 px; width in proportion
+      const L_ = Math.min(600, Math.max(60, 9000 / mpx)), W = Math.min(40, Math.max(6, L_ * 0.05)), col = '#1b3f8f';
+      const g = L.layerGroup([
+        L.polygon([P(0, 0), P(L_, -W), P(L_ - W * 1.4, 0)], { color: col, weight: 1, fillColor: col, fillOpacity: 0.85, interactive: false }),
+        L.polygon([P(0, 0), P(L_, W), P(L_ - W * 1.4, 0)], { color: col, weight: 1, fillColor: '#fff', fillOpacity: 1, interactive: false }),
+      ]);
+      if (wantLabel) {
+        g.addLayer(L.marker(P(Math.min(L_ * 0.5, 120), 0), { interactive: false, keyboard: false,
+          icon: L.divIcon({ className: 'navaid', html: label, iconSize: [0, 0], iconAnchor: [20, 14] }) }));
+      }
+      return g;
+    }
+    const html = NavSym.symbol(n.kind) + (wantLabel ? label : '');
+    return L.marker([n.x, n.z], {
+      interactive: false, keyboard: false,
+      icon: L.divIcon({ className: 'navaid', html, iconSize: [28, 28], iconAnchor: [14, 14] }),
+    });
   });
 }
 
-async function openMap(name) {
+// view: start view from the command line {center: [x, z] | ll: [lat, lon], zoom}
+async function openMap(name, view = null) {
   $('status').textContent = `${name} wird geladen …`;
   const t = performance.now();
   info = await invoke('open_map', { name });
@@ -110,6 +171,11 @@ async function openMap(name) {
   setStyle(style);
   const [x0, z0, x1, z1] = info.extent;
   map.fitBounds([[x0, z0], [x1, z1]]);
+  if (view && (view.center || view.ll || view.zoom != null)) {
+    let c = view.center;
+    if (!c && view.ll) c = await invoke('from_ll', { name, lat: view.ll[0], lon: view.ll[1] });
+    map.setView(c || map.getCenter(), view.zoom ?? map.getZoom());
+  }
   L.control.scale({ imperial: true, metric: true }).addTo(map);
   map.on('mousemove', onMove);
   map.on('click', onClick);
@@ -166,7 +232,11 @@ async function init() {
   const maps = await invoke('list_maps');
   const sel = $('map-select');
   sel.innerHTML = maps.map((m) => `<option>${m}</option>`).join('');
-  const last = store.get('map', null);
+  // command line: --map --center x,z | --ll lat,lon --zoom --style --layers
+  const args = await invoke('start_args');
+  if (args.style) style = args.style;
+  if (args.layers) enabled = new Set(args.layers);
+  const last = args.map || store.get('map', null);
   if (last && maps.includes(last)) sel.value = last;
   sel.onchange = () => openMap(sel.value);
   $('style-select').onchange = (e) => setStyle(e.target.value);
@@ -176,7 +246,7 @@ async function init() {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     if (e.key === 'm' || e.key === 'M') toggleMeasure();
   });
-  if (maps.length) openMap(sel.value);
+  if (maps.length) openMap(sel.value, args);
   else $('status').textContent = 'Keine DCS-Karten gefunden (DCS_TERRAINS setzen)';
 }
 init();
