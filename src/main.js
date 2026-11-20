@@ -383,7 +383,10 @@ async function showInfo(a) {
 const norm = (s) => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 function searchHits(q) {
   q = norm(q.trim());
-  if (!q) return [];
+  if (!q) {
+    return [...fields].sort((a, b) => a.name.localeCompare(b.name))
+      .map((a) => ({ s: 0, kind: 'af', label: `✈ ${a.name}${a.code ? ' ' + a.code : ''}`, it: a }));
+  }
   const score = (keys) => {
     let best = 0;
     for (const k of keys.map(norm)) {
@@ -403,7 +406,7 @@ function searchHits(q) {
     const s = score([p.name]);
     if (s) hits.push({ s, kind: 'town', label: `● ${p.name}`, it: p });
   }
-  return hits.sort((a, b) => b.s - a.s || a.label.localeCompare(b.label)).slice(0, 12);
+  return hits.sort((a, b) => b.s - a.s || a.label.localeCompare(b.label)).slice(0, 200);
 }
 
 let flash = null;
@@ -424,7 +427,10 @@ function initSearch() {
     list.innerHTML = hits.map((h, i) => `<div class="${i === sel ? 'sel' : ''}" data-i="${i}">${h.label}</div>`).join('');
     list.classList.toggle('open', hits.length > 0);
     list.querySelectorAll('div').forEach((d) => { d.onmousedown = (e) => { e.preventDefault(); goTo(hits[+d.dataset.i]); }; });
+    const s = list.querySelector('.sel');
+    if (s) s.scrollIntoView({ block: 'nearest' });
   };
+  const openAll = () => { hits = searchHits(inp.value); sel = 0; render(); };
   inp.oninput = () => { hits = searchHits(inp.value); sel = 0; render(); };
   inp.onkeydown = (e) => {
     if (e.key === 'ArrowDown') { sel = Math.min(sel + 1, hits.length - 1); render(); e.preventDefault(); }
@@ -433,7 +439,12 @@ function initSearch() {
     else if (e.key === 'Escape') { list.classList.remove('open'); inp.blur(); }
   };
   inp.onblur = () => list.classList.remove('open');
-  inp.onfocus = () => { if (hits.length) list.classList.add('open'); };
+  inp.onfocus = openAll;
+  inp.onclick = () => { if (!list.classList.contains('open')) openAll(); };
+  $('search-drop').onmousedown = (e) => {
+    e.preventDefault();
+    if (list.classList.contains('open')) { list.classList.remove('open'); inp.blur(); } else { inp.focus(); openAll(); }
+  };
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); inp.focus(); inp.select(); }
   });
