@@ -167,6 +167,12 @@ async function openMap(name, view = null) {
   const t = performance.now();
   info = await invoke('open_map', { name });
   $('status').textContent = `${name}: ${info.blocks} Gelände-Blöcke, geladen in ${((performance.now() - t) / 1000).toFixed(1)} s`;
+  invoke('engine').then((e) => {          // generator engine per stage (DCS_CHARTS_ENGINE)
+    const rust = e.stages.filter(([, x]) => x === 'rust').map(([st]) => st);
+    const txt = !e.ok ? `Generator: ${e.message}` : `Generator: ${rust.length ? 'Rust (' + rust.join(', ') + '), sonst Python' : 'Python'}`;
+    $('status').title = txt;
+    $('status').textContent += ` · ${txt}`;
+  });
   store.set('map', name);
   $('batch').classList.remove('open'); $('batch-btn').classList.remove('active'); batchSel = new Set();
   if (map) map.remove();

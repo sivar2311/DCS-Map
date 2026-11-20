@@ -412,9 +412,58 @@ fn cached_sheets(name: &str, numbered: bool) -> serde_json::Map<String, serde_js
 /// Run the chart generator (build_charts.py --preview) for some airfields into the cache preview/<Map>/<variant>:
 /// kneeboards/ and reports/<Map> stay untouched; unchanged airfields come from the cache (fingerprints).
 /// Airfields without data are extracted first. Every progress line is sent as event 'chart-progress'.
+/// chart generator stages (docs/rust-port-plan.md): extraction, selection, GND, PAR
+pub const STAGES: [&str; 4] = ["extract", "select", "gnd", "par"];
+/// stages the Rust generator covers so far (checked against the Python reference with tools/compare_engines.py)
+pub const RUST_STAGES: [&str; 0] = [];
+
+/// engine choice: environment variable DCS_CHARTS_ENGINE = auto (default) | python | rust
+fn engine_mode() -> String {
+    std::env::var("DCS_CHARTS_ENGINE").map(|v| v.to_lowercase()).unwrap_or_else(|_| "auto".into())
+}
+
+#[derive(Serialize)]
+struct EngineInfo {
+    mode: String,
+    /// engine per stage after the choice ('python' or 'rust')
+    stages: Vec<(String, String)>,
+    ok: bool,
+    message: String,
+}
+
+fn engine_info() -> EngineInfo {
+    let mode = engine_mode();
+    let stages: Vec<(String, String)> = STAGES
+        .iter()
+        .map(|st| {
+            let rust = RUST_STAGES.contains(st) && mode != "python";
+            (st.to_string(), if rust { "rust" } else { "python" }.to_string())
+        })
+        .collect();
+    let missing: Vec<&str> = STAGES.iter().copied().filter(|st| !RUST_STAGES.contains(st)).collect();
+    let (ok, message) = match mode.as_str() {
+        "auto" | "python" => (true, String::new()),
+        "rust" if missing.is_empty() => (true, String::new()),
+        "rust" => (false, format!("DCS_CHARTS_ENGINE=rust: the Rust generator lacks the stages {} (use auto or python)", missing.join(", "))),
+        other => (false, format!("DCS_CHARTS_ENGINE={other}: unknown (auto, python, rust)")),
+    };
+    EngineInfo { mode, stages, ok, message }
+}
+
+/// generator engine per stage (shown in the viewer)
+#[tauri::command]
+fn engine() -> EngineInfo {
+    engine_info()
+}
+
 fn run_charts(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, airfields: &[String], numbered: bool) -> Result<RenderResult, String> {
     use std::io::BufRead;
     use tauri::Emitter;
+    let eng = engine_info();
+    if !eng.ok {
+        return Err(eng.message);
+    }
+    // all stages still run in the Python generator; Rust stages will be called here once they exist
     let root = repo_root();
     let missing = airfields.iter().any(|a| !root.join("data").join(name).join(format!("{}.json", a.replace(' ', "_"))).exists());
     let mut cmd = std::process::Command::new("python");
@@ -619,7 +668,7 @@ pub fn run() {
                 responder.respond(tile_response(&state, &path));
             });
         })
-        .invoke_handler(tauri::generate_handler![list_maps, open_map, map_layers, to_ll, from_ll, towns, navaids, airfields, airfield_details, render_charts, render_batch, cached_airfields, pick_folder, save_charts, start_args])
+        .invoke_handler(tauri::generate_handler![list_maps, open_map, map_layers, to_ll, from_ll, towns, navaids, airfields, airfield_details, render_charts, render_batch, cached_airfields, engine, pick_folder, save_charts, start_args])
         .run(tauri::generate_context!())
         .expect("error while running the DCS map viewer");
 }
