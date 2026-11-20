@@ -576,9 +576,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "dcs-core"
+version = "0.1.0"
+dependencies = [
+ "memchr",
+ "memmap2",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dcs-map-viewer"
 version = "0.1.0"
 dependencies = [
+ "dcs-core",
  "memchr",
  "memmap2",
  "png 0.17.16",

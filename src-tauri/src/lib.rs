@@ -3,11 +3,9 @@
 //! <layer> = a base style (render::STYLES) or a vector overlay (render::OVERLAYS)
 //! (on Windows the webview sees it as `http://tile.localhost/...`).
 
-mod projection;
 mod render;
-mod rn5;
-mod sup5;
-mod surface;
+
+use dcs_core::{projection, rn5, sup5, surface};
 
 use projection::Projection;
 use serde::Serialize;
@@ -287,7 +285,7 @@ fn airfields(name: String, state: tauri::State<AppState>) -> Vec<AirfieldInfo> {
         .map(|rd| {
             rd.filter_map(|e| e.ok())
                 .filter(|e| e.path().extension().is_some_and(|x| x == "rn5"))
-                .filter_map(|e| rn5::read(&e.path()))
+                .filter_map(|e| rn5::airfield(&e.path()))
                 .map(|a| {
                     let disp = s("names", &a.name).unwrap_or_else(|| a.name.clone());
                     let code = s("icao", &disp).or_else(|| s("highway", &disp));

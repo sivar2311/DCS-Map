@@ -7,8 +7,8 @@
 //! metres per pixel = TOP_MPP / 2^zoom, tile = 256 px; tile (tx, ty) covers
 //! z in [tx, tx+1) * 256 * mpp and x in (-(ty+1), -ty] * 256 * mpp.
 
-use crate::sup5::Layer;
-use crate::surface::Surface;
+use dcs_core::sup5::Layer;
+use dcs_core::surface::Surface;
 use tiny_skia::{FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, StrokeDash, Transform};
 
 pub const TILE: usize = 256;
@@ -18,7 +18,7 @@ pub const MAX_ZOOM: u32 = 15;
 pub const TOP_MPP: f64 = 8192.0;
 
 pub const STYLES: [&str; 4] = ["landuse", "memap", "topo", "chart"];
-pub const OVERLAYS: [&str; 8] = ["roads", "rail", "water", "towns", "borders", "power", "mgrs", "lines"];
+pub const OVERLAYS: [&str; 8] = dcs_core::sup5::LAYERS;
 
 pub fn mpp(zoom: u32) -> f64 {
     TOP_MPP / (1u64 << zoom) as f64
