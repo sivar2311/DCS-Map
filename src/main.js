@@ -278,7 +278,7 @@ async function showInfo(a) {
   const row = (k, v) => (v ? `<tr><th>${k}</th><td>${v}</td></tr>` : '');
   let h = `<button class="close" title="Schließen">×</button><h3>${a.name}${a.code ? ` <span>${a.code}</span>` : ''}</h3>`;
   if (a.second_name) h += `<div class="sub">${a.second_name}</div>`;
-  h += `<div class="sub">${KIND_NAMES[a.kind] || a.kind}${a.internal !== a.name ? ` · intern: ${a.internal}` : ''}</div><table>`;
+  h += `<div class="sub">${KIND_NAMES[a.kind] || a.kind}</div><table>`;
   if (d) {
     if (d.elevation_m != null) h += row('Höhe', `${Math.round(d.elevation_m * 3.28084)} ft (${Math.round(d.elevation_m)} m)`);
     for (const r of d.runways || []) {
