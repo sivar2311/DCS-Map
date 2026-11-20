@@ -3,6 +3,7 @@
 //! <layer> = a base style (render::STYLES) or a vector overlay (render::OVERLAYS)
 //! (on Windows the webview sees it as `http://tile.localhost/...`).
 
+mod extract_bg;
 mod home;
 mod render;
 
@@ -97,6 +98,8 @@ fn me_map_overrides(map: &str) -> HashMap<String, String> {
 struct AppState {
     terrains: Mutex<PathBuf>,
     maps: Mutex<HashMap<String, Arc<MapData>>>,
+    /// maps whose background extraction is running
+    extracting: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
 fn terrains_dir() -> PathBuf {
@@ -482,6 +485,7 @@ fn run_charts(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, air
             let (disp, data) = dcs_charts::extract::extract_one(&m, a)?;
             let f = ddir.join(format!("{}.json", disp.replace(' ', "_")));
             std::fs::write(&f, serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            extract_bg::overlay_update(name, vec![(disp.clone(), extract_bg::overlay_entry(&data, &m.proj))]);
         }
         missing = airfields.iter().any(|a| !datafile(a).exists());
     }
@@ -608,6 +612,29 @@ fn cached_sheets(name: String, numbered: bool, airfield: String) -> Vec<String> 
         .into_iter()
         .filter(|s| png.join(format!("{s}.png")).exists())
         .collect()
+}
+
+/// start the background extraction of a map (no-op while one runs for it); progress: event 'extract-progress'
+#[tauri::command]
+fn extract_map(app: tauri::AppHandle, name: String, state: tauri::State<AppState>) {
+    let ex = state.extracting.clone();
+    if !ex.lock().unwrap().insert(name.clone()) {
+        return;
+    }
+    let terrain = state.terrains.lock().unwrap().join(&name);
+    std::thread::spawn(move || {
+        if let Err(e) = extract_bg::run(&app, &terrain, &name) {
+            use tauri::Emitter;
+            let _ = app.emit("extract-progress", serde_json::json!({"map": name, "error": e, "done": true}));
+        }
+        ex.lock().unwrap().remove(&name);
+    });
+}
+
+/// geometry of the airfield layer (runways, taxiways, buildings, stand numbers) of every extracted airfield
+#[tauri::command]
+fn airfield_overlay(name: String) -> serde_json::Value {
+    extract_bg::overlay(&name)
 }
 
 /// settings: DCS installation (configured or found), data folder, fallback to %LOCALAPPDATA%
@@ -789,7 +816,7 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler![list_maps, open_map, map_layers, to_ll, from_ll, towns, navaids, airfields, airfield_details, render_charts, render_batch, cached_airfields,
-            cached_sheets, engine, pick_folder, settings, set_dcs_dir, map_date, set_map_date, save_charts, start_args])
+            cached_sheets, engine, pick_folder, settings, set_dcs_dir, extract_map, airfield_overlay, map_date, set_map_date, save_charts, start_args])
         .run(tauri::generate_context!())
         .expect("error while running the DCS map viewer");
 }

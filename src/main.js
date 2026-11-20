@@ -11,8 +11,8 @@ const OVERLAYS = [
   ['water', 'Gewässer'], ['towns', 'Ortsflächen'], ['power', 'Stromleitungen'], ['rail', 'Bahn'],
   ['roads', 'Straßen'], ['borders', 'Grenzen'], ['mgrs', 'MGRS-Gitter'], ['lines', 'ME-Linien'],
 ];
-const LABELS = [['airfields', 'Flugplätze'], ['placenames', 'Ortsnamen'], ['navaids', 'Navaids']];
-const DEFAULT_ON = ['water', 'roads', 'rail', 'borders', 'airfields', 'placenames'];
+const LABELS = [['afmap', 'Flugplatzgrafik'], ['airfields', 'Flugplätze'], ['placenames', 'Ortsnamen'], ['navaids', 'Navaids']];
+const DEFAULT_ON = ['water', 'roads', 'rail', 'borders', 'afmap', 'airfields', 'placenames'];
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -22,6 +22,7 @@ let enabled = new Set(store.get('layers', DEFAULT_ON));
 let style = store.get('style', 'landuse');
 const overlayLayers = {}, labelLayers = {};
 let available = [], places = [], navs = [], fields = [];
+let overlay = {};                                    // airfield layer: geometry per airfield (extraction)
 const details = {};                                  // airfield details by name (null: no generator data)
 
 function crsFor(topMpp) {
@@ -88,6 +89,7 @@ function updateLabels() {
   if (!map) return;
   // layer choices stored by an older version have no 'airfields' key: switch it on once
   if (!store.get('airfields-seen', false)) { enabled.add('airfields'); store.set('airfields-seen', true); store.set('layers', [...enabled]); }
+  if (!store.get('afmap-seen', false)) { enabled.add('afmap'); store.set('afmap-seen', true); store.set('layers', [...enabled]); }
   const b = map.getBounds().pad(0.2), z = map.getZoom();
   const show = (key, minZoom, items, make) => {
     if (!labelLayers[key]) labelLayers[key] = L.layerGroup().addTo(map);
@@ -118,21 +120,7 @@ function updateLabels() {
     m.on('dblclick', (e) => { L.DomEvent.stop(e); goTo({ kind: 'af', it: a }); });   // zoom onto it, as the search does
     return m;
   });
-  if (enabled.has('airfields') && z >= 11) {
-    for (const a of fields) {
-      if (!b.contains([a.x, a.z])) continue;
-      if (!(a.name in details)) { loadDetails(a).then(updateLabels); continue; }
-      for (const r of (details[a.name] && details[a.name].runways) || []) {
-        for (const [nm, thr, end] of [[r.name_a, r.thr_a || r.end_a, r.end_b], [r.name_b, r.thr_b || r.end_b, r.end_a]]) {
-          if (!thr || !end) continue;
-          // designator in front of the runway end, 120 m out along the axis
-          const dx = thr[0] - end[0], dz = thr[1] - end[1], L_ = Math.hypot(dx, dz) || 1;
-          L.marker([thr[0] + dx / L_ * 120, thr[1] + dz / L_ * 120], { interactive: false, keyboard: false,
-            icon: L.divIcon({ className: 'rwy-label', html: `<span>${nm}</span>`, iconSize: [0, 0] }) }).addTo(labelLayers.airfields);
-        }
-      }
-    }
-  }
+  drawAirfields(b, z);
   show('placenames', 7, places, (p) => L.tooltip({ permanent: true, direction: 'center', className: 'town-label', interactive: false })
     .setLatLng([p.x, p.z]).setContent(p.name));
   // navaid labels: greedy, a label that would overlap one already placed is left out (the symbol stays)
@@ -160,6 +148,86 @@ function updateLabels() {
     });
   });
 }
+
+// airfield layer as on the charts, from the extracted data: runways black (grass green, dashed) from zoom 9,
+// runway designators and taxiways from 11, buildings from 12, stand numbers (at the stand, no placement) from 13
+let afVec = null, afCanvas = null;
+function drawAirfields(b, z) {
+  if (!afCanvas) afCanvas = L.canvas({ padding: 0.3 });
+  if (!afVec) afVec = L.layerGroup().addTo(map);
+  afVec.clearLayers();
+  if (!labelLayers.afmap) labelLayers.afmap = L.layerGroup().addTo(map);
+  const lab = labelLayers.afmap;
+  lab.clearLayers();
+  const on = enabled.has('afmap');
+  if (!on && !(enabled.has('airfields') && z >= 11)) return;
+  const pos = Object.fromEntries(fields.map((a) => [a.name, a]));
+  let n = 0;
+  for (const [name, o] of Object.entries(overlay)) {
+    const a = pos[name];
+    if (a && !kindOk(a)) continue;
+    const c = a ? [a.x, a.z] : (o.runways[0] && o.runways[0].a) || (o.stands[0] && [o.stands[0][0], o.stands[0][1]]);
+    if (!c || !b.pad(0.5).contains(c)) continue;
+    for (const r of o.runways) {
+      const dx = r.b[0] - r.a[0], dz = r.b[1] - r.a[1], L_ = Math.hypot(dx, dz) || 1;
+      if (on && z >= 9) {
+        const nx = -dz / L_ * r.w / 2, nz = dx / L_ * r.w / 2;
+        const poly = [[r.a[0] + nx, r.a[1] + nz], [r.b[0] + nx, r.b[1] + nz], [r.b[0] - nx, r.b[1] - nz], [r.a[0] - nx, r.a[1] - nz]];
+        L.polygon(poly, r.grass ? { renderer: afCanvas, interactive: false, color: '#2f6b1f', weight: 1.2, dashArray: '5,3', fillColor: '#a9cf8a', fillOpacity: 1 }
+          : { renderer: afCanvas, interactive: false, stroke: false, fillColor: '#000', fillOpacity: 1 }).addTo(afVec);
+      }
+      if (enabled.has('airfields') && z >= 11) {
+        // designators centred in front of the runway ends, 120 m out along the axis
+        for (const [nm, e, s] of [[r.na, r.a, -1], [r.nb, r.b, 1]]) {
+          if (!nm) continue;
+          L.marker([e[0] + s * dx / L_ * 120, e[1] + s * dz / L_ * 120], { interactive: false, keyboard: false,
+            icon: L.divIcon({ className: 'rwy-label', html: `<span>${nm}</span>`, iconSize: [0, 0] }) }).addTo(lab);
+        }
+      }
+    }
+    if (!on) continue;
+    if (z >= 11) for (const t of o.taxi) L.polyline(t, { renderer: afCanvas, interactive: false, color: '#7a7a7a', weight: 1 }).addTo(afVec);
+    if (z >= 12) for (const bl of o.buildings) L.polygon(bl, { renderer: afCanvas, interactive: false, stroke: false, fillColor: '#000', fillOpacity: 1 }).addTo(afVec);
+    if (z >= 13) {
+      for (const [x, zz, nm] of o.stands) {
+        if (!b.contains([x, zz]) || ++n > 2000) continue;
+        L.marker([x, zz], { interactive: false, keyboard: false,
+          icon: L.divIcon({ className: 'stand-label', html: `<span>${esc(nm)}</span>`, iconSize: [0, 0] }) }).addTo(lab);
+      }
+    }
+  }
+}
+
+// background extraction when a map is opened (once per map): progress bar with a note
+async function loadOverlay(name) {
+  overlay = await invoke('airfield_overlay', { name });
+  if (info && info.name === name) updateLabels();
+}
+let xLast = 0;
+window.__TAURI__.event.listen('extract-progress', async (e) => {
+  const p = e.payload;
+  if (!info || p.map !== info.name) return;
+  const bar = $('xbar');
+  if (p.done) {
+    bar.classList.remove('open');
+    if (p.error) { $('status').textContent = `Einlesen fehlgeschlagen: ${p.error}`; return; }
+    if (p.total) {                                   // something was extracted: names, kinds and layer are new
+      fields = await invoke('airfields', { name: info.name });
+      for (const k in details) delete details[k];
+      renderLayerPanel();
+    }
+    loadOverlay(info.name);
+    return;
+  }
+  bar.classList.add('open');
+  const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  bar.querySelector('.t').textContent = p.n
+    ? `Flugplatzdaten werden eingelesen: ${p.n} / ${p.total} · ${p.what}${p.left != null ? ` · noch ca. ${mmss(p.left)}` : ''}`
+    : `${p.what} …`;
+  bar.querySelector('.pbar div').style.width = `${p.total ? 100 * p.n / p.total : 0}%`;
+  bar.querySelector('.sub').textContent = 'Das geschieht nur einmal pro Karte (und nach einem DCS-Update). Die Karte ist währenddessen benutzbar.';
+  if (p.n - xLast >= 20) { xLast = p.n; loadOverlay(info.name); }
+});
 
 // view: start view from the command line {center: [x, z] | ll: [lat, lon], zoom}
 async function openMap(name, view = null) {
@@ -194,8 +262,11 @@ async function openMap(name, view = null) {
   available = []; renderLayerPanel();
   [places, navs, fields] = await Promise.all([invoke('towns', { name }), invoke('navaids', { name }), invoke('airfields', { name })]);
   for (const k in details) delete details[k];
+  afVec = null; afCanvas = null; overlay = {}; xLast = 0;
   renderLayerPanel();
   updateLabels();
+  loadOverlay(name);
+  invoke('extract_map', { name });
   available = await invoke('map_layers', { name });   // reads the ME vector map (first time: a few seconds)
   renderLayerPanel();
   applyLayers();

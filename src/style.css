@@ -112,3 +112,14 @@ option { background: #2a3138; color: var(--fg); }
 #settings .warn { color: var(--accent); font-size: 12px; }
 #settings .err { color: #e06060; font-size: 12px; min-height: 1em; }
 #settings .go { display: flex; justify-content: flex-end; }
+
+/* airfield layer: stand numbers at the stand */
+.stand-label span { position: absolute; transform: translate(-50%, -50%); font: 700 11px "Segoe UI", sans-serif; color: #000;
+  white-space: nowrap; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff; }
+/* background extraction: progress bar */
+#xbar { position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); z-index: 1500; display: none; width: 520px;
+  background: #14181c; border: 1px solid #3c4650; border-radius: 6px; padding: 8px 12px; font-size: 12px; }
+#xbar.open { display: block; }
+#xbar .pbar { height: 6px; background: #0e1114; border-radius: 3px; margin: 6px 0; overflow: hidden; }
+#xbar .pbar div { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+#xbar .sub { color: var(--muted); }
