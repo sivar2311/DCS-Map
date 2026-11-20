@@ -169,7 +169,7 @@ async function openMap(name, view = null) {
   $('status').textContent = `${name}: ${info.blocks} Gelände-Blöcke, geladen in ${((performance.now() - t) / 1000).toFixed(1)} s`;
   invoke('engine').then((e) => {          // generator engine per stage (DCS_CHARTS_ENGINE)
     const rust = e.stages.filter(([, x]) => x === 'rust').map(([st]) => st);
-    const txt = !e.ok ? `Generator: ${e.message}` : `Generator: ${rust.length ? 'Rust (' + rust.join(', ') + '), sonst Python' : 'Python'}`;
+    const txt = !e.ok ? `Generator: ${e.message}` : `Generator: ${rust.length === e.stages.length ? 'Rust' : rust.length ? 'Rust (' + rust.join(', ') + '), sonst Python' : 'Python'}`;
     $('status').title = txt;
     $('status').textContent += ` · ${txt}`;
   });

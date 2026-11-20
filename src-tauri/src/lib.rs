@@ -413,7 +413,7 @@ fn cached_sheets(name: &str, numbered: bool) -> serde_json::Map<String, serde_js
 /// chart generator stages (docs/rust-port-plan.md): extraction, selection, GND, PAR
 pub const STAGES: [&str; 4] = ["extract", "select", "gnd", "par"];
 /// stages the Rust generator covers so far (checked against the Python reference with tools/compare_engines.py)
-pub const RUST_STAGES: [&str; 1] = ["extract"];
+pub const RUST_STAGES: [&str; 4] = ["extract", "select", "gnd", "par"];
 
 /// engine choice: environment variable DCS_CHARTS_ENGINE = auto (default) | python | rust
 fn engine_mode() -> String {
@@ -464,7 +464,7 @@ fn run_charts(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, air
     let root = repo_root();
     let datafile = |a: &String| root.join("data").join(name).join(format!("{}.json", a.replace(' ', "_")));
     let mut missing = airfields.iter().any(|a| !datafile(a).exists());
-    // extraction in Rust (dcs-charts, phase 2) for airfields without data; the drawing stays in Python
+    // extraction in Rust (dcs-charts, phase 2) for airfields without data
     if missing && eng.stages.iter().any(|(st, e)| st == "extract" && e == "rust") {
         let todo: Vec<&String> = airfields.iter().filter(|a| !datafile(a).exists()).collect();
         let m = dcs_charts::extract::MapCtx::open(terrain, &root)?;
@@ -480,6 +480,9 @@ fn run_charts(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, air
             std::fs::write(&f, serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         }
         missing = airfields.iter().any(|a| !datafile(a).exists());
+    }
+    if eng.stages.iter().all(|(_, e)| e == "rust") {
+        return draw_rust(app, terrain, name, airfields, numbered);
     }
     let mut cmd = std::process::Command::new("python");
     cmd.current_dir(&root)
@@ -522,6 +525,51 @@ fn run_charts(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, air
         .flatten()
         .collect();
     Ok(RenderResult { ok: status.success() && !sheets.is_empty(), sheets, log })
+}
+
+/// drawing in Rust (dcs-charts phases 4 and 5): all sheets of the airfields into the cache variant, unchanged
+/// airfields come from the cache (fingerprints)
+fn draw_rust(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, airfields: &[String], numbered: bool) -> Result<RenderResult, String> {
+    use tauri::Emitter;
+    let root = repo_root();
+    let rj = |p: std::path::PathBuf| read_json(p).unwrap_or(serde_json::Value::Null);
+    let preset = rj(root.join("presets").join(format!("{name}.json")));
+    let charted: Vec<String> = rj(root.join("reports").join(name).join("runway_review.json"))
+        .as_object()
+        .map(|o| o.iter().filter(|(_, v)| v["chart"].as_bool() == Some(true)).map(|(k, _)| k.clone()).collect())
+        .unwrap_or_default();
+    let year = preset.get("mission_date").and_then(|v| v.as_str()).and_then(dcs_core::magvar::decimal_year);
+    let models = dcs_core::magvar::cof_path(terrain).and_then(|p| dcs_core::magvar::load(&p));
+    let datadir = root.join("data").join(name);
+    let out = variant_dir(name, numbered);
+    let job = dcs_charts::output::Job {
+        map: name,
+        preset: &preset,
+        charted: &charted,
+        datadir: &datadir,
+        out: &out,
+        numbered,
+        year,
+        models: models.as_deref(),
+        force: false,
+    };
+    let opt = dcs_charts::output::options();
+    let mut fps = dcs_charts::output::read_fps(&out);
+    let (mut sheets, mut log) = (Vec::new(), Vec::new());
+    let t0 = std::time::Instant::now();
+    for (k, a) in airfields.iter().enumerate() {
+        let pct = 100 * k / airfields.len().max(1);
+        let bar = "#".repeat(20 * k / airfields.len().max(1));
+        let el = t0.elapsed().as_secs();
+        let _ = app.emit("chart-progress", format!("render  [{bar:<20}] {}/{}  {pct:3} %  {:02}:{:02} elapsed  {a}", k + 1, airfields.len(), el / 60, el % 60));
+        match dcs_charts::output::render_airfield(&job, a, &opt, &mut fps) {
+            Ok(s) => sheets.extend(s),
+            Err(e) => log.push(format!("{a}: {e}")),
+        }
+    }
+    dcs_charts::output::write_fps(&out, &fps)?;
+    Ok(RenderResult { ok: !sheets.is_empty(), sheets, log: log.join("
+") })
 }
 
 /// single airfield, unnumbered (info box)
