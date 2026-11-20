@@ -10,6 +10,7 @@
 <body>
   <header>
     <select id="map-select" title="Karte"></select>
+    <span class="search-box"><input id="search" type="search" placeholder="Suchen: Ort, Flugplatz, ICAO (Strg+F)" autocomplete="off" spellcheck="false"><div id="search-list"></div></span>
     <select id="style-select" title="Kartenstil"></select>
     <button id="layers-btn" title="Ebenen">Ebenen</button>
     <button id="measure" title="Strecke messen (M)">Messen</button>
@@ -17,6 +18,7 @@
   </header>
   <div id="layers"></div>
   <div id="map"></div>
+  <div id="info"></div>
   <footer>
     <span id="coords">–</span>
     <span id="measure-out"></span>

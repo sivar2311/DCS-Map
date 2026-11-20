@@ -25,3 +25,26 @@ option { background: #2a3138; color: var(--fg); }
 .navaid-label { position: absolute; left: 30px; top: 2px; background: rgba(255,255,255,.88); border: 1px solid #1b3f8f; color: #1b3f8f;
   padding: 0 3px; font: 600 10px/1.15 Consolas, monospace; white-space: nowrap; }
 .navaid-label small { font-weight: 400; font-size: 9px; }
+.search-box { position: relative; }
+#search { width: 260px; background: #2a3138; color: var(--fg); border: 1px solid #3c4650; border-radius: 4px; padding: 4px 8px; font: inherit; }
+#search-list { position: absolute; top: 30px; left: 0; z-index: 1100; min-width: 260px; display: none; background: #14181c;
+  border: 1px solid #3c4650; border-radius: 6px; padding: 4px 0; max-height: 60vh; overflow: auto; }
+#search-list.open { display: block; }
+#search-list div { padding: 3px 10px; cursor: pointer; white-space: nowrap; }
+#search-list div.sel, #search-list div:hover { background: #2a3138; color: var(--accent); }
+.airfield { background: none; border: 0; cursor: pointer; }
+.airfield svg { position: absolute; left: 0; top: 0; }
+.af-label { position: absolute; left: 24px; top: 3px; font: 700 11px "Segoe UI", sans-serif; color: #1b3f8f; white-space: nowrap;
+  text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff; pointer-events: none; }
+.rwy-label span { position: absolute; transform: translate(-50%, -50%); font: 700 12px "Segoe UI", sans-serif; color: #000;
+  background: rgba(255,255,255,.85); padding: 0 3px; border-radius: 2px; white-space: nowrap; }
+#info { position: absolute; top: 50px; right: 10px; z-index: 1000; display: none; background: #14181c; border: 1px solid #3c4650;
+  border-radius: 6px; padding: 10px 14px; min-width: 260px; max-width: 360px; }
+#info.open { display: block; }
+#info h3 { margin: 0 24px 4px 0; font-size: 15px; }
+#info h3 span { color: var(--accent); font-weight: 600; }
+#info .sub { color: var(--muted); font-size: 12px; }
+#info table { margin-top: 8px; border-collapse: collapse; font-size: 12px; }
+#info th { text-align: left; color: var(--muted); font-weight: 400; padding: 2px 10px 2px 0; vertical-align: top; white-space: nowrap; }
+#info td { padding: 2px 0; }
+#info .close { position: absolute; top: 6px; right: 6px; padding: 0 6px; }

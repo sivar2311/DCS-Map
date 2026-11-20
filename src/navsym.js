@@ -42,17 +42,21 @@ const NavSym = (() => {
     }
   }
 
-  // localizer feather: tip at the touchdown end, tail out along the beam (beacons.lua 'direction')
-  function feather(beam) {
-    const L = 80, W = 7;
-    return `<svg width="2" height="2" viewBox="-1 -1 2 2" style="overflow:visible">
-      <g transform="rotate(${(beam + 180).toFixed(1)})">
-        <polygon points="0,0 ${-W},${L} 0,${L - 10}" fill="${LOC}" opacity=".85"/>
-        <polygon points="0,0 ${W},${L} 0,${L - 10}" fill="#fff" stroke="${LOC}" stroke-width="1.1"/>
-        <line x1="0" y1="0" x2="0" y2="${L - 10}" stroke="${LOC}" stroke-width="1"/>
-      </g></svg>`;
-  }
-
   const isLoc = (kind) => kind.endsWith('LOCALIZER');
-  return { symbol, feather, isLoc };
+
+  // airfield symbols as on the general map (render/general/chart.py), plus grass strips and heliports
+  const AF = '#1b3f8f';
+  function airfield(kind) {
+    switch (kind) {
+      case 'military': return svg(`<circle r="6.5" fill="#fff" stroke="${AF}" stroke-width="2"/><circle r="2.6" fill="none" stroke="${AF}" stroke-width="1.2"/>`, 24);
+      case 'soviet': return svg(`<circle r="6.5" fill="#fff" stroke="#b01010" stroke-width="2"/><circle r="2.6" fill="none" stroke="#b01010" stroke-width="1.2"/>`, 24);
+      case 'civil': return svg([[0, -8], [0, 8], [-8, 0], [8, 0]].map(([x, y]) => `<rect x="${x - 2}" y="${y - 2}" width="4" height="4" fill="${AF}"/>`).join('')
+        + `<circle r="6.5" fill="#fff" stroke="${AF}" stroke-width="2.4"/>`, 24);
+      case 'road': return svg(`<rect x="-7" y="-2.5" width="14" height="5" fill="#fff" stroke="${AF}" stroke-width="1.6"/>`, 24);
+      case 'grass': return svg(`<circle r="5.5" fill="#dcebc8" stroke="#3d7a2a" stroke-width="1.6"/>`, 24);
+      case 'heli': return svg(`<circle r="6" fill="#fff" stroke="${AF}" stroke-width="1.4"/><text y="3.3" text-anchor="middle" font-size="9" font-weight="700" fill="${AF}" font-family="Segoe UI">H</text>`, 24);
+      default: return svg(`<circle r="5.5" fill="#fff" stroke="${AF}" stroke-width="1.6"/>`, 24);
+    }
+  }
+  return { symbol, isLoc, airfield };
 })();

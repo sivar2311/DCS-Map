@@ -34,10 +34,11 @@ fn tile_box(zoom: u32, tx: i64, ty: i64) -> (f64, f64, f64, f64, f64) {
 
 const WATER: u32 = 0b111;
 
-/// airfield surface (bit 32) counts as pavement only without a land cover bit: DCS also flags whole grass
-/// airfields with bit 32, there together with field (128), forest (1024) or settlement (64)
+/// airfield surface (bit 32). Land cover bits do not tell grass from pavement: Caucasus marks its paved
+/// runways 32 + 128 (Kutaisi), GermanyColdWar its grass field Uetersen mostly plain 32. Grass airfields
+/// are known only from the chart generator (see lib.rs grass_boxes); bit 32 there is drawn as field.
 fn paved(t: u32) -> bool {
-    t & 32 != 0 && t & (64 | 128 | 1024) == 0
+    t & 32 != 0
 }
 
 /// base colour of a triangle for a style; `h` = mean height (m), `sh` = hillshade (0 = shadow, 1 = flat, 1.3 = lit)

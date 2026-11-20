@@ -5,6 +5,7 @@
 
 mod projection;
 mod render;
+mod rn5;
 mod sup5;
 mod surface;
 
@@ -233,6 +234,115 @@ fn towns(name: String, state: tauri::State<AppState>) -> Vec<Place> {
 }
 
 #[derive(Serialize)]
+struct AirfieldInfo {
+    /// display name (presets/<Map>.json "names", otherwise the internal name)
+    name: String,
+    internal: String,
+    /// ICAO code or motorway designator from the preset, if any
+    code: Option<String>,
+    second_name: Option<String>,
+    x: f64,
+    z: f64,
+    runway: bool,
+    /// symbol: military, soviet, civil, road, airfield (preset general_map.kinds, as on the general map),
+    /// grass (chart generator: grass strip), heli (no runway edges)
+    kind: String,
+    /// the chart generator made charts for it
+    chart: bool,
+}
+
+fn repo_root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn read_json(p: std::path::PathBuf) -> Option<serde_json::Value> {
+    serde_json::from_slice(&std::fs::read(p).ok()?).ok()
+}
+
+/// every taxi network of AirfieldsTaxiways/ with its centre (runway edges) and the preset names
+#[tauri::command]
+fn airfields(name: String, state: tauri::State<AppState>) -> Vec<AirfieldInfo> {
+    let Some(md) = state.maps.lock().unwrap().get(&name).cloned() else { return vec![] };
+    let pre = preset(&name);
+    let s = |k: &str, key: &str| pre.get(k).and_then(|v| v.get(key)).and_then(|v| v.as_str()).map(String::from);
+    let review = read_json(repo_root().join("reports").join(&name).join("runway_review.json")).unwrap_or_default();
+    let kinds = pre.get("general_map").and_then(|g| g.get("kinds")).and_then(|k| k.as_object()).cloned().unwrap_or_default();
+    let kind_of = |code: &Option<String>, disp: &str, runway: bool| -> String {
+        if !runway {
+            return "heli".into();
+        }
+        if review.get(disp).and_then(|r| r.get("grass")).and_then(|g| g.as_bool()) == Some(true) {
+            return "grass".into();
+        }
+        if let Some(c) = code {
+            for (k, pats) in &kinds {
+                if pats.as_array().is_some_and(|a| a.iter().filter_map(|p| p.as_str()).any(|p| c.starts_with(p))) {
+                    return k.clone();
+                }
+            }
+        }
+        "airfield".into()
+    };
+    let mut out: Vec<AirfieldInfo> = std::fs::read_dir(md.dir.join("AirfieldsTaxiways"))
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter(|e| e.path().extension().is_some_and(|x| x == "rn5"))
+                .filter_map(|e| rn5::read(&e.path()))
+                .map(|a| {
+                    let disp = s("names", &a.name).unwrap_or_else(|| a.name.clone());
+                    let code = s("icao", &disp).or_else(|| s("highway", &disp));
+                    AirfieldInfo {
+                        kind: kind_of(&code, &disp, a.runway),
+                        chart: review.get(&disp).and_then(|r| r.get("chart")).and_then(|c| c.as_bool()) == Some(true),
+                        code,
+                        second_name: s("second_names", &disp),
+                        internal: a.name,
+                        name: disp,
+                        x: a.x,
+                        z: a.z,
+                        runway: a.runway,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// details of one airfield from the chart generator (data/<Map>/<Airfield>.json, runway_review.json,
+/// fingerprints.json); null for airfields the generator has not extracted
+#[tauri::command]
+fn airfield_details(name: String, airfield: String) -> serde_json::Value {
+    let root = repo_root();
+    let Some(d) = read_json(root.join("data").join(&name).join(format!("{}.json", airfield.replace(' ', "_")))) else {
+        return serde_json::Value::Null;
+    };
+    let review = read_json(root.join("reports").join(&name).join("runway_review.json"))
+        .and_then(|r| r.get(&airfield).cloned())
+        .unwrap_or_default();
+    let sheets = read_json(root.join("reports").join(&name).join("fingerprints.json"))
+        .and_then(|f| f.get(&airfield).and_then(|a| a.get("sheets")).cloned())
+        .unwrap_or_default();
+    let keep = ["name_a", "name_b", "length", "width", "grass", "length_source", "thr_a", "thr_b", "end_a", "end_b"];
+    let runways: Vec<serde_json::Value> = d
+        .get("runway_geometry")
+        .and_then(|r| r.as_array())
+        .into_iter()
+        .flatten()
+        .map(|r| serde_json::Value::Object(keep.iter().filter_map(|k| Some((k.to_string(), r.get(*k)?.clone()))).collect()))
+        .collect();
+    serde_json::json!({
+        "elevation_m": d.get("airbase").and_then(|a| a.get("alt")),
+        "arp": d.get("airbase").map(|a| serde_json::json!([a.get("x"), a.get("z")])),
+        "radio_mhz": d.get("radio_mhz"),
+        "runways": runways,
+        "review": review,
+        "sheets": sheets,
+    })
+}
+
+#[derive(Serialize)]
 struct Navaid {
     kind: String,
     callsign: String,
@@ -330,7 +440,7 @@ pub fn run() {
                 responder.respond(tile_response(&state, &path));
             });
         })
-        .invoke_handler(tauri::generate_handler![list_maps, open_map, map_layers, to_ll, from_ll, towns, navaids, start_args])
+        .invoke_handler(tauri::generate_handler![list_maps, open_map, map_layers, to_ll, from_ll, towns, navaids, airfields, airfield_details, start_args])
         .run(tauri::generate_context!())
         .expect("error while running the DCS map viewer");
 }

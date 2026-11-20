@@ -30,6 +30,8 @@ The file formats are documented in the repository's `AGENTS.md`. The Rust reader
 
 - Map selection (every terrain with a `surface5`), live terrain tiles in four styles.
 - Toggleable layers (remembered): ME map layers, place names (`towns.lua`), navaids (`beacons.lua`, without ILS/PRMG).
+- Airfields from `AirfieldsTaxiways/*.rn5` (centre of the runway edges), names and codes from `presets/<Map>.json`, symbols as on the general map (plus grass strips and heliports); code from zoom 6, name from zoom 9, runway designators from zoom 11. Click: info box with elevation, runways, frequencies and chart sheets (from the chart generator's `data/` and `reports/`, where extracted).
+- Search (Ctrl+F): airfields by name, ICAO code or internal name, and place names; jumps there.
 - Cursor position as lat/lon and DCS x/z.
 - Measure (M): distance in km and NM, true bearing.
 
