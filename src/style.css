@@ -1,0 +1,24 @@
+:root { color-scheme: dark; --bg: #1e2329; --fg: #e6e6e6; --muted: #9aa3ad; --accent: #e0a040; }
+html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); font: 13px "Segoe UI", sans-serif; }
+body { display: flex; flex-direction: column; }
+header, footer { display: flex; gap: 12px; align-items: center; padding: 6px 10px; background: #14181c; }
+footer { font-family: Consolas, monospace; justify-content: space-between; }
+#map { flex: 1; background: #2a3138; }
+select, button { background: #2a3138; color: var(--fg); border: 1px solid #3c4650; border-radius: 4px; padding: 4px 8px; font: inherit; }
+button.active { border-color: var(--accent); color: var(--accent); }
+#status { color: var(--muted); }
+.leaflet-container { background: #2a3138; }
+.measure-label { background: rgba(20,24,28,.85); color: #fff; border: 0; font: 12px Consolas, monospace; padding: 2px 6px; }
+option { background: #2a3138; color: var(--fg); }
+#layers-btn { position: relative; }
+#layers { position: absolute; top: 40px; left: 10px; z-index: 1000; display: none; background: #14181c; border: 1px solid #3c4650;
+  border-radius: 6px; padding: 8px 12px; min-width: 180px; }
+#layers.open { display: block; }
+#layers label { display: flex; gap: 8px; align-items: center; padding: 2px 0; cursor: pointer; }
+#layers label.na { color: var(--muted); cursor: default; }
+#layers h4 { margin: 6px 0 4px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.town-label { background: none; border: 0; box-shadow: none; padding: 0; font: 600 11px "Segoe UI", sans-serif; color: #333;
+  text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff; white-space: nowrap; }
+.town-label::before, .navaid-label::before { display: none; }
+.navaid-label { background: rgba(255,255,255,.85); border: 1px solid #2a5a9a; color: #1a3a6a; padding: 0 3px; box-shadow: none;
+  font: 600 10px Consolas, monospace; white-space: nowrap; }

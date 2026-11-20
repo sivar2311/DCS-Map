@@ -1,0 +1,18 @@
+{
+  "name": "dcs-map-viewer",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "vendor": "node scripts/vendor.js",
+    "postinstall": "node scripts/vendor.js",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2",
+    "leaflet": "^1.9.4"
+  }
+}
