@@ -153,6 +153,7 @@ async function openMap(name, view = null) {
   info = await invoke('open_map', { name });
   $('status').textContent = `${name}: ${info.blocks} Gelände-Blöcke, geladen in ${((performance.now() - t) / 1000).toFixed(1)} s`;
   store.set('map', name);
+  $('batch').classList.remove('open'); $('batch-btn').classList.remove('active'); batchSel = new Set();
   if (map) map.remove();
   for (const k in overlayLayers) delete overlayLayers[k];
   for (const k in labelLayers) delete labelLayers[k];
@@ -238,6 +239,7 @@ async function init() {
   $('style-select').onchange = (e) => setStyle(e.target.value);
   $('layers-btn').onclick = () => { $('layers').classList.toggle('open'); $('layers-btn').classList.toggle('active'); };
   $('measure').onclick = toggleMeasure;
+  $('batch-btn').onclick = () => { if (info) openBatch(); };
   document.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     if (e.key === 'm' || e.key === 'M') toggleMeasure();
@@ -276,9 +278,15 @@ async function showInfo(a) {
     h += row('Daten', 'noch nicht vom Generator extrahiert');
   }
   h += '</table>';
+  if (a.kind !== 'heli') {
+    h += `<div class="render"><button class="gen" title="build_charts.py --preview: schreibt nach preview/${info.name}, nicht nach kneeboards/">Karten erzeugen (Vorschau)</button>
+      <div class="gen-out"></div></div>`;
+  }
   $('info').innerHTML = h;
   $('info').classList.add('open');
   $('info').querySelector('.close').onclick = () => $('info').classList.remove('open');
+  const gen = $('info').querySelector('.gen');
+  if (gen) gen.onclick = () => renderCharts(a, gen, $('info').querySelector('.gen-out'));
 }
 
 // search: airfields (name, code, second name, internal name) and place names, accents ignored
@@ -341,3 +349,163 @@ function initSearch() {
   });
 }
 initSearch();
+
+// ---------------------------------------------------------------- chart preview (generator into the cache preview/<Map>/<variant>)
+// variants: 'single' = one airfield from the info box, unnumbered; 'set' = batch from the sheet menu, numbered
+const PREVIEW_BASE = `${TILE_BASE}/__preview`;
+const sheetUrl = (variant, s, stamp) => `${PREVIEW_BASE}/${encodeURIComponent(info.name)}/${variant}/${encodeURIComponent(s)}.png?t=${stamp}`;
+const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+// progress lines of the generator ('render  [###   ] 3/10  20 %  00:05 elapsed, ~00:20 left  Hamburg')
+let progressSink = null;
+window.__TAURI__.event.listen('chart-progress', (e) => {
+  const m = /^(\w+)\s+\[[# ]*\]\s+(\d+)\/(\d+)\s+(\d+) %.*(?:left|elapsed|total)\s{2,}(.*)$/.exec(e.payload);
+  if (progressSink && m) progressSink({ phase: m[1], n: +m[2], total: +m[3], pct: +m[4], what: m[5] });
+});
+
+// thumbnails, preview and 'save as' below a finished run
+function showSheets(out, variant, sheets, note) {
+  const stamp = Date.now();
+  out.innerHTML = `<div class="sub">${note}</div><div class="thumbs">`
+    + sheets.map((s, i) => `<img src="${sheetUrl(variant, s, stamp)}" title="${s}" data-i="${i}" loading="lazy">`).join('') + '</div>'
+    + `<div class="save"><button class="save-btn">Speichern unter …</button>
+       <label><input type="checkbox" class="save-svg"> mit SVG</label><div class="save-out sub"></div></div>`;
+  out.querySelectorAll('.thumbs img').forEach((img) => { img.onclick = () => openSheets(variant, sheets, +img.dataset.i, stamp); });
+  out.querySelector('.save-btn').onclick = () => saveCharts(variant === 'set', sheets, out);
+}
+
+async function renderCharts(a, btn, out) {
+  btn.disabled = true;
+  const t = performance.now();
+  btn.textContent = 'Erzeuge Karten …';
+  out.innerHTML = '<div class="sub">Der Generator läuft (bei neuen Plätzen mit Extraktion etwas länger).</div>';
+  let r;
+  try {
+    r = await invoke('render_charts', { name: info.name, airfield: a.name });
+  } catch (e) {
+    r = { ok: false, sheets: [], log: String(e) };
+  }
+  btn.disabled = false;
+  btn.textContent = 'Karten erzeugen (Vorschau)';
+  const secs = ((performance.now() - t) / 1000).toFixed(0);
+  if (!r.ok) {
+    out.innerHTML = `<div class="err">Fehlgeschlagen nach ${secs} s</div><pre>${esc(r.log)}</pre>`;
+    return;
+  }
+  showSheets(out, 'single', r.sheets, `${r.sheets.length} Blätter in ${secs} s (unveränderte kommen aus dem Cache)`);
+}
+
+// sheet viewer with paging (arrow buttons, ← →, Esc)
+let sheetNav = null;
+function openSheets(variant, sheets, i, stamp) {
+  const v = $('sheet-view');
+  const show = (k) => {
+    i = (k + sheets.length) % sheets.length;
+    v.innerHTML = `<div class="bar"><span>${i + 1} / ${sheets.length} · ${esc(sheets[i])}</span><span>
+        <button class="prev" title="Vorheriges Blatt (←)">‹</button><button class="next" title="Nächstes Blatt (→)">›</button>
+        <button class="close" title="Schließen (Esc)">×</button></span></div>
+      <div class="pic"><img src="${sheetUrl(variant, sheets[i], stamp)}"></div>`;
+    v.querySelector('.prev').onclick = () => show(i - 1);
+    v.querySelector('.next').onclick = () => show(i + 1);
+    v.querySelector('.close').onclick = () => { v.classList.remove('open'); sheetNav = null; };
+    const im = v.querySelector('.pic img');
+    im.onclick = () => im.classList.toggle('full');           // click: full resolution (scroll), click again: fit
+    v.querySelectorAll('.prev, .next').forEach((b) => { b.disabled = sheets.length < 2; });
+  };
+  sheetNav = (d) => show(i + d);
+  v.classList.add('open');
+  show(i);
+}
+document.addEventListener('keydown', (e) => {
+  if (!$('sheet-view').classList.contains('open')) return;
+  if (e.key === 'Escape') { $('sheet-view').classList.remove('open'); sheetNav = null; }
+  else if (e.key === 'ArrowLeft' && sheetNav) sheetNav(-1);
+  else if (e.key === 'ArrowRight' && sheetNav) sheetNav(1);
+});
+
+// save cached sheets into a folder of the user's choice
+async function saveCharts(numbered, sheets, out) {
+  const msg = out.querySelector('.save-out'), svg = out.querySelector('.save-svg').checked;
+  const dir = await invoke('pick_folder', { start: store.get('save-dir', null) });
+  if (!dir) return;
+  store.set('save-dir', dir);
+  try {
+    let r = await invoke('save_charts', { name: info.name, numbered, sheets, dir, svg, overwrite: false });
+    if (r.exists.length) {
+      const list = r.exists.length > 12 ? r.exists.slice(0, 12).join('\n') + `\n… (${r.exists.length} Dateien)` : r.exists.join('\n');
+      if (!confirm(`Im Ordner gibt es schon:\n${list}\n\nÜberschreiben?`)) { msg.textContent = 'Nicht gespeichert.'; return; }
+      r = await invoke('save_charts', { name: info.name, numbered, sheets, dir, svg, overwrite: true });
+    }
+    msg.innerHTML = `${r.saved.length} Dateien gespeichert in<br>${esc(dir)}`;
+  } catch (e) {
+    msg.innerHTML = `<span class="err">Fehler: ${esc(e)}</span>`;
+  }
+}
+
+// ---------------------------------------------------------------- sheet menu: several airfields at once, numbered
+let batchSel = new Set();
+async function openBatch() {
+  const p = $('batch');
+  if (p.classList.contains('open')) { p.classList.remove('open'); $('batch-btn').classList.remove('active'); return; }
+  p.classList.add('open'); $('batch-btn').classList.add('active');
+  const cached = new Set(await invoke('cached_airfields', { name: info.name, numbered: true }));
+  const list = [...fields].filter((a) => a.kind !== 'heli').sort((a, b) => a.name.localeCompare(b.name));
+  batchSel = new Set([...batchSel].filter((n) => list.some((a) => a.name === n && a.chart)));
+  p.innerHTML = `<div class="head"><b>Blätter erstellen · ${esc(info.name)}</b><button class="close" title="Schließen">×</button></div>
+    <div class="sub">Nummeriert wie der Kartensatz (GND und PAR). Ausgegraut: Platz ohne Karte. ● = im Cache.</div>
+    <div class="tools"><input class="filter" type="search" placeholder="Filter" spellcheck="false">
+      <button class="all">Alle</button><button class="none">Keine</button></div>
+    <div class="list">${list.map((a) => `<label class="${a.chart ? '' : 'na'}" data-n="${esc(a.name)}">
+      <input type="checkbox" ${a.chart ? '' : 'disabled'} ${batchSel.has(a.name) ? 'checked' : ''}>
+      <span>${esc(a.name)}</span><small>${a.code || ''}</small><i>${cached.has(a.name) ? '●' : ''}</i></label>`).join('')}</div>
+    <div class="go"><button class="run">Erzeugen</button></div><div class="bar-wrap"><div class="pbar"><div></div></div><div class="ptext sub"></div></div>
+    <div class="result"></div>`;
+  const rows = [...p.querySelectorAll('.list label')];
+  const count = () => { p.querySelector('.run').textContent = `Erzeugen (${batchSel.size})`; p.querySelector('.run').disabled = !batchSel.size; };
+  rows.forEach((r) => {
+    const cb = r.querySelector('input');
+    cb.onchange = () => { cb.checked ? batchSel.add(r.dataset.n) : batchSel.delete(r.dataset.n); count(); };
+  });
+  const visible = () => rows.filter((r) => r.style.display !== 'none' && !r.classList.contains('na'));
+  p.querySelector('.filter').oninput = (e) => {
+    const q = norm(e.target.value);
+    rows.forEach((r) => { r.style.display = !q || norm(r.textContent).includes(q) ? '' : 'none'; });
+  };
+  p.querySelector('.all').onclick = () => { visible().forEach((r) => { r.querySelector('input').checked = true; batchSel.add(r.dataset.n); }); count(); };
+  p.querySelector('.none').onclick = () => { visible().forEach((r) => { r.querySelector('input').checked = false; batchSel.delete(r.dataset.n); }); count(); };
+  p.querySelector('.close').onclick = () => { p.classList.remove('open'); $('batch-btn').classList.remove('active'); };
+  p.querySelector('.run').onclick = () => runBatch(p);
+  count();
+}
+
+async function runBatch(p) {
+  const names = [...batchSel].sort();
+  const run = p.querySelector('.run'), bar = p.querySelector('.pbar div'), txt = p.querySelector('.ptext'), res = p.querySelector('.result');
+  run.disabled = true; run.textContent = 'Läuft …';
+  p.querySelector('.bar-wrap').classList.add('on');
+  bar.style.width = '0%'; txt.textContent = 'Start …'; res.innerHTML = '';
+  const t = performance.now();
+  progressSink = (g) => {
+    bar.style.width = `${g.phase === 'extract' ? g.pct / 2 : g.pct}%`;
+    txt.textContent = `${g.phase === 'extract' ? 'Extraktion' : 'Karten'} ${g.n}/${g.total} · ${g.what}`;
+  };
+  let r;
+  try {
+    r = await invoke('render_batch', { name: info.name, airfields: names });
+  } catch (e) {
+    r = { ok: false, sheets: [], log: String(e) };
+  }
+  progressSink = null;
+  bar.style.width = '100%';
+  const secs = ((performance.now() - t) / 1000).toFixed(0);
+  run.disabled = false; run.textContent = `Erzeugen (${batchSel.size})`;
+  if (!r.ok) {
+    txt.textContent = '';
+    res.innerHTML = `<div class="err">Fehlgeschlagen nach ${secs} s</div><pre>${esc(r.log)}</pre>`;
+    return;
+  }
+  txt.textContent = `${names.length} Plätze, ${r.sheets.length} Blätter in ${secs} s (unveränderte aus dem Cache)`;
+  showSheets(res, 'set', r.sheets, '');
+  const cached = new Set(await invoke('cached_airfields', { name: info.name, numbered: true }));
+  p.querySelectorAll('.list label').forEach((l) => { l.querySelector('i').textContent = cached.has(l.dataset.n) ? '●' : ''; });
+}

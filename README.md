@@ -32,6 +32,7 @@ The file formats are documented in the repository's `AGENTS.md`. The Rust reader
 - Toggleable layers (remembered): ME map layers, place names (`towns.lua`), navaids (`beacons.lua`, without ILS/PRMG).
 - Airfields from `AirfieldsTaxiways/*.rn5` (centre of the runway edges), names and codes from `presets/<Map>.json`, symbols as on the general map (plus grass strips and heliports); code from zoom 6, name from zoom 9, runway designators from zoom 11. Click: info box with elevation, runways, frequencies and chart sheets (from the chart generator's `data/` and `reports/`, where extracted).
 - Search (Ctrl+F): airfields by name, ICAO code or internal name, and place names; jumps there.
+- Charts: the info box renders one airfield unnumbered (`GND_UGKO_Kutaisi_P1`, header `GND · P1/2`); the sheet menu (*Blätter erstellen*) renders several airfields numbered as in the chart set. Both run `build_charts.py --preview` into the cache `preview/<Map>/single` and `preview/<Map>/set` (own fingerprints: unchanged airfields are not rendered again; `kneeboards/` and `reports/<Map>` stay untouched), show progress, a sheet viewer with paging (← →) and *Speichern unter …* (PNG, optionally SVG) into a folder of your choice.
 - Cursor position as lat/lon and DCS x/z.
 - Measure (M): distance in km and NM, true bearing.
 

@@ -388,7 +388,185 @@ fn navaids(name: String, state: tauri::State<AppState>) -> Vec<Navaid> {
         .collect()
 }
 
+#[derive(Serialize)]
+struct RenderResult {
+    ok: bool,
+    /// sheet names (file stems) of the requested airfields in the cache
+    sheets: Vec<String>,
+    /// last lines of the generator output
+    log: String,
+}
+
+/// cache variant: 'single' (unnumbered single sheets) or 'set' (numbered, batch)
+fn variant_dir(name: &str, numbered: bool) -> std::path::PathBuf {
+    repo_root().join("preview").join(name).join(if numbered { "set" } else { "single" })
+}
+
+/// sheets per airfield in a cache variant (its fingerprints.json)
+fn cached_sheets(name: &str, numbered: bool) -> serde_json::Map<String, serde_json::Value> {
+    read_json(variant_dir(name, numbered).join("reports").join("fingerprints.json"))
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+/// Run the chart generator (build_charts.py --preview) for some airfields into the cache preview/<Map>/<variant>:
+/// kneeboards/ and reports/<Map> stay untouched; unchanged airfields come from the cache (fingerprints).
+/// Airfields without data are extracted first. Every progress line is sent as event 'chart-progress'.
+fn run_charts(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, airfields: &[String], numbered: bool) -> Result<RenderResult, String> {
+    use std::io::BufRead;
+    use tauri::Emitter;
+    let root = repo_root();
+    let missing = airfields.iter().any(|a| !root.join("data").join(name).join(format!("{}.json", a.replace(' ', "_"))).exists());
+    let mut cmd = std::process::Command::new("python");
+    cmd.current_dir(&root)
+        .args(["-u", "build_charts.py", "--terrain"])
+        .arg(terrain)
+        .args(["--types", "gnd", "park", "--preview"]);
+    if !numbered {
+        cmd.arg("--unnumbered");
+    }
+    if !missing {
+        cmd.arg("--skip-extract");
+    }
+    cmd.arg("--airfield").args(airfields);
+    cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("python: {e}"))?;
+    let stderr = child.stderr.take().unwrap();
+    let err_thread = std::thread::spawn(move || {
+        std::io::BufReader::new(stderr).lines().map_while(Result::ok).collect::<Vec<String>>()
+    });
+    let mut log: Vec<String> = Vec::new();
+    for line in std::io::BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
+        if line.starts_with("render ") || line.starts_with("extract ") {
+            let _ = app.emit("chart-progress", &line);
+        } else if !line.trim().is_empty() {
+            log.push(line);
+        }
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    log.extend(err_thread.join().unwrap_or_default());
+    let log = log[log.len().saturating_sub(15)..].join("\n");
+    let fps = cached_sheets(name, numbered);
+    let sheets: Vec<String> = airfields
+        .iter()
+        .filter_map(|a| fps.get(a).and_then(|r| r.get("sheets")).and_then(|s| serde_json::from_value::<Vec<String>>(s.clone()).ok()))
+        .flatten()
+        .collect();
+    Ok(RenderResult { ok: status.success() && !sheets.is_empty(), sheets, log })
+}
+
+/// single airfield, unnumbered (info box)
+#[tauri::command]
+async fn render_charts(app: tauri::AppHandle, name: String, airfield: String, state: tauri::State<'_, AppState>) -> Result<RenderResult, String> {
+    let md = load(&state, &name)?;
+    tauri::async_runtime::spawn_blocking(move || run_charts(&app, &md.dir, &name, &[airfield], false))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// several airfields at once, numbered as in the chart set (sheet menu)
+#[tauri::command]
+async fn render_batch(app: tauri::AppHandle, name: String, airfields: Vec<String>, state: tauri::State<'_, AppState>) -> Result<RenderResult, String> {
+    let md = load(&state, &name)?;
+    tauri::async_runtime::spawn_blocking(move || run_charts(&app, &md.dir, &name, &airfields, true))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// airfields with sheets in a cache variant (they may be outdated: the generator checks that when run)
+#[tauri::command]
+fn cached_airfields(name: String, numbered: bool) -> Vec<String> {
+    cached_sheets(&name, numbered).keys().cloned().collect()
+}
+
+/// folder dialog; None when cancelled
+#[tauri::command]
+async fn pick_folder(app: tauri::AppHandle, start: Option<String>) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt;
+    let mut d = app.dialog().file().set_title("Karten speichern in …");
+    if let Some(s) = start.filter(|s| std::path::Path::new(s).is_dir()) {
+        d = d.set_directory(s);
+    }
+    d.blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().to_string())
+}
+
+#[derive(Serialize)]
+struct SaveResult {
+    saved: Vec<String>,
+    /// files that already exist (nothing is written unless overwrite is set)
+    exists: Vec<String>,
+}
+
+/// copy preview sheets (preview/<Map>/png, and svg if wanted) into a folder of the user's choice
+#[tauri::command]
+fn save_charts(name: String, numbered: bool, sheets: Vec<String>, dir: String, svg: bool, overwrite: bool) -> Result<SaveResult, String> {
+    let src = variant_dir(&name, numbered);
+    let dst = std::path::PathBuf::from(&dir);
+    let mut files = Vec::new();
+    for s in &sheets {
+        if s.contains("..") || s.contains('/') || s.contains('\\') {
+            return Err(format!("invalid sheet name {s}"));
+        }
+        files.push((src.join("png").join(format!("{s}.png")), dst.join(format!("{s}.png"))));
+        if svg {
+            files.push((src.join("svg").join(format!("{s}.svg")), dst.join(format!("{s}.svg"))));
+        }
+    }
+    let exists: Vec<String> = files.iter().filter(|(_, d)| d.exists()).map(|(_, d)| d.file_name().unwrap().to_string_lossy().to_string()).collect();
+    if !exists.is_empty() && !overwrite {
+        return Ok(SaveResult { saved: vec![], exists });
+    }
+    let mut saved = Vec::new();
+    for (s, d) in files {
+        std::fs::copy(&s, &d).map_err(|e| format!("{}: {e}", d.display()))?;
+        saved.push(d.file_name().unwrap().to_string_lossy().to_string());
+    }
+    Ok(SaveResult { saved, exists })
+}
+
+/// cached sheet preview/<Map>/<variant>/png/<sheet>.png (path: __preview/<Map>/<variant>/<sheet>.png)
+fn preview_response(path: &str) -> tauri::http::Response<Vec<u8>> {
+    // percent-decode (sheet names contain spaces)
+    let raw = path.as_bytes();
+    let mut dec = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%' && i + 2 < raw.len() {
+            if let Ok(v) = u8::from_str_radix(&path[i + 1..i + 3], 16) {
+                dec.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        dec.push(raw[i]);
+        i += 1;
+    }
+    let path = String::from_utf8_lossy(&dec).to_string();
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let ok = parts.len() == 4
+        && (parts[2] == "set" || parts[2] == "single")
+        && parts.iter().all(|p| !p.is_empty() && !p.contains("..") && !p.contains('\\'));
+    let file = ok.then(|| repo_root().join("preview").join(parts[1]).join(parts[2]).join("png").join(parts[3]));
+    match file.and_then(|f| std::fs::read(f).ok()) {
+        Some(b) => tauri::http::Response::builder()
+            .header("Content-Type", "image/png")
+            .header("Access-Control-Allow-Origin", "*")
+            .header("Cache-Control", "no-store")
+            .body(b)
+            .unwrap(),
+        None => tauri::http::Response::builder().status(404).header("Access-Control-Allow-Origin", "*").body(Vec::new()).unwrap(),
+    }
+}
+
 fn tile_response(state: &AppState, path: &str) -> tauri::http::Response<Vec<u8>> {
+    if path.trim_start_matches('/').starts_with("__preview/") {
+        return preview_response(path);
+    }
     // <map>/<layer>/<z>/<x>/<y>.png
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let bad = |code: u16| {
@@ -431,6 +609,7 @@ fn tile_response(state: &AppState, path: &str) -> tauri::http::Response<Vec<u8>>
 pub fn run() {
     let state = AppState { terrains: Mutex::new(terrains_dir()), ..Default::default() };
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(state)
         .register_asynchronous_uri_scheme_protocol("tile", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
@@ -440,7 +619,7 @@ pub fn run() {
                 responder.respond(tile_response(&state, &path));
             });
         })
-        .invoke_handler(tauri::generate_handler![list_maps, open_map, map_layers, to_ll, from_ll, towns, navaids, airfields, airfield_details, start_args])
+        .invoke_handler(tauri::generate_handler![list_maps, open_map, map_layers, to_ll, from_ll, towns, navaids, airfields, airfield_details, render_charts, render_batch, cached_airfields, pick_folder, save_charts, start_args])
         .run(tauri::generate_context!())
         .expect("error while running the DCS map viewer");
 }

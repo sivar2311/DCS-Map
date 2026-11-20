@@ -19,6 +19,7 @@ memmap2 = "0.9"
 memchr = "2"
 regex = "1"
 png = "0.17"
+tauri-plugin-dialog = "2"
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 
 [profile.dev]
