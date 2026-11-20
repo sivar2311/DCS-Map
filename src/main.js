@@ -294,19 +294,23 @@ async function showInfo(a) {
     }
     const f = d.radio_mhz || {};
     h += row('Frequenzen', ['VHF_HI', 'UHF', 'VHF_LOW', 'HF'].filter((k) => f[k]).map((k) => f[k].toFixed(3)).join(' · '));
-    if (d.sheets && d.sheets.length) h += row('Karten', d.sheets.join('<br>'));
-    else if (d.review && d.review.reason) h += row('Karte', `keine (${d.review.reason})`);
   } else {
     h += row('Daten', 'noch nicht vom Generator extrahiert');
   }
   h += '</table>';
-  h += `<div class="render"><button class="gen" title="build_charts.py --preview: schreibt nach preview/${info.name}, nicht nach kneeboards/">Karten erzeugen (Vorschau)</button>
+  h += `<div class="render"><button class="gen" title="schreibt nach preview/${info.name}/single">Karten erzeugen (Vorschau)</button>
     <div class="gen-out"></div></div>`;
   $('info').innerHTML = h;
   $('info').classList.add('open');
   $('info').querySelector('.close').onclick = () => $('info').classList.remove('open');
   const gen = $('info').querySelector('.gen');
   if (gen) gen.onclick = () => renderCharts(a, gen, $('info').querySelector('.gen-out'));
+  // sheets already in the cache: show them at once (the button renders them again if anything changed)
+  const cached = await invoke('cached_sheets', { name: info.name, numbered: false, airfield: a.name });
+  if (cached.length && $('info').querySelector('.gen') === gen) {
+    gen.textContent = 'Karten neu erzeugen';
+    showSheets($('info').querySelector('.gen-out'), 'single', cached, `${cached.length} Blätter aus dem Cache`);
+  }
 }
 
 // search: airfields (name, code, second name, internal name) and place names, accents ignored
@@ -406,7 +410,7 @@ async function renderCharts(a, btn, out) {
     r = { ok: false, sheets: [], log: String(e) };
   }
   btn.disabled = false;
-  btn.textContent = 'Karten erzeugen (Vorschau)';
+  btn.textContent = 'Karten neu erzeugen';
   const secs = ((performance.now() - t) / 1000).toFixed(0);
   if (!r.ok) {
     out.innerHTML = `<div class="err">Fehlgeschlagen nach ${secs} s</div><pre>${esc(r.log)}</pre>`;

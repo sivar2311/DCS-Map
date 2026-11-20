@@ -401,7 +401,7 @@ fn variant_dir(name: &str, numbered: bool) -> std::path::PathBuf {
 }
 
 /// sheets per airfield in a cache variant (its fingerprints.json)
-fn cached_sheets(name: &str, numbered: bool) -> serde_json::Map<String, serde_json::Value> {
+fn cached_sheets_map(name: &str, numbered: bool) -> serde_json::Map<String, serde_json::Value> {
     read_json(variant_dir(name, numbered).join("reports").join("fingerprints.json"))
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default()
@@ -518,7 +518,7 @@ fn run_charts(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, air
     let status = child.wait().map_err(|e| e.to_string())?;
     log.extend(err_thread.join().unwrap_or_default());
     let log = log[log.len().saturating_sub(15)..].join("\n");
-    let fps = cached_sheets(name, numbered);
+    let fps = cached_sheets_map(name, numbered);
     let sheets: Vec<String> = airfields
         .iter()
         .filter_map(|a| fps.get(a).and_then(|r| r.get("sheets")).and_then(|s| serde_json::from_value::<Vec<String>>(s.clone()).ok()))
@@ -593,7 +593,21 @@ async fn render_batch(app: tauri::AppHandle, name: String, airfields: Vec<String
 /// airfields with sheets in a cache variant (they may be outdated: the generator checks that when run)
 #[tauri::command]
 fn cached_airfields(name: String, numbered: bool) -> Vec<String> {
-    cached_sheets(&name, numbered).keys().cloned().collect()
+    cached_sheets_map(&name, numbered).keys().cloned().collect()
+}
+
+/// cached sheets of one airfield whose PNG exists (shown in the info box without a new run)
+#[tauri::command]
+fn cached_sheets(name: String, numbered: bool, airfield: String) -> Vec<String> {
+    let png = variant_dir(&name, numbered).join("png");
+    cached_sheets_map(&name, numbered)
+        .get(&airfield)
+        .and_then(|r| r.get("sheets"))
+        .and_then(|s| serde_json::from_value::<Vec<String>>(s.clone()).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| png.join(format!("{s}.png")).exists())
+        .collect()
 }
 
 /// folder dialog; None when cancelled
@@ -731,7 +745,8 @@ pub fn run() {
                 responder.respond(tile_response(&state, &path));
             });
         })
-        .invoke_handler(tauri::generate_handler![list_maps, open_map, map_layers, to_ll, from_ll, towns, navaids, airfields, airfield_details, render_charts, render_batch, cached_airfields, engine, pick_folder, save_charts, start_args])
+        .invoke_handler(tauri::generate_handler![list_maps, open_map, map_layers, to_ll, from_ll, towns, navaids, airfields, airfield_details, render_charts, render_batch, cached_airfields,
+            cached_sheets, engine, pick_folder, save_charts, start_args])
         .run(tauri::generate_context!())
         .expect("error while running the DCS map viewer");
 }
