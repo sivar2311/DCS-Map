@@ -117,6 +117,8 @@ function updateLabels() {
     const html = NavSym.airfield(a.kind) + (text ? `<span class="af-label">${text}</span>` : '');
     const m = L.marker([a.x, a.z], { keyboard: false, icon: L.divIcon({ className: 'airfield', html, iconSize: [24, 24], iconAnchor: [12, 12] }) });
     m.on('click', (e) => { L.DomEvent.stopPropagation(e); showInfo(a); });
+    m.on('mouseover', (e) => showHover(a, e.originalEvent));
+    m.on('mouseout', hideHover);
     m.on('dblclick', (e) => { L.DomEvent.stop(e); goTo({ kind: 'af', it: a }); });   // zoom onto it, as the search does
     return m;
   });
@@ -345,10 +347,10 @@ async function loadDetails(a) {
 const KIND_NAMES = { civil: 'Ziviler Flughafen', military: 'Militärflugplatz', soviet: 'Ehem. sowjetischer Flugplatz',
   airfield: 'Flugplatz', road: 'Straßenstrecke', grass: 'Graspiste', heli: 'Hubschrauberlandeplatz' };
 
-async function showInfo(a) {
-  const d = await loadDetails(a);
+// name, kind and data table of an airfield: the hover card and the top of the info box
+function infoHead(a, d) {
   const row = (k, v) => (v ? `<tr><th>${k}</th><td>${v}</td></tr>` : '');
-  let h = `<button class="close" title="Schließen">×</button><h3>${a.name}${a.code ? ` <span>${a.code}</span>` : ''}</h3>`;
+  let h = `<h3>${a.name}${a.code ? ` <span>${a.code}</span>` : ''}</h3>`;
   if (a.second_name) h += `<div class="sub">${a.second_name}</div>`;
   h += `<div class="sub">${KIND_NAMES[a.kind] || a.kind}</div><table>`;
   if (d) {
@@ -360,9 +362,32 @@ async function showInfo(a) {
     const f = d.radio_mhz || {};
     h += row('Frequenzen', ['VHF_HI', 'UHF', 'VHF_LOW', 'HF'].filter((k) => f[k]).map((k) => f[k].toFixed(3)).join(' · '));
   } else {
-    h += row('Daten', 'noch nicht vom Generator extrahiert');
+    h += row('Daten', 'noch nicht eingelesen');
   }
-  h += '</table>';
+  return h + '</table>';
+}
+
+// hover card: shown while the mouse is over an airfield symbol
+let hoverOn = null;
+async function showHover(a, ev) {
+  hoverOn = a;
+  const d = await loadDetails(a);
+  if (hoverOn !== a) return;
+  const el = $('hover');
+  el.innerHTML = infoHead(a, d);
+  el.classList.add('open');
+  const r = $('map').getBoundingClientRect(), w = el.offsetWidth, hh = el.offsetHeight;
+  let x = ev.clientX - r.left + 16, y = ev.clientY - r.top + 16;
+  if (x + w > r.width - 8) x = ev.clientX - r.left - w - 16;
+  if (y + hh > r.height - 8) y = Math.max(8, r.height - hh - 8);
+  el.style.left = `${x + r.left}px`; el.style.top = `${y + r.top}px`;
+}
+function hideHover() { hoverOn = null; $('hover').classList.remove('open'); }
+
+async function showInfo(a) {
+  hideHover();
+  const d = await loadDetails(a);
+  let h = `<button class="close" title="Schließen">×</button>` + infoHead(a, d);
   h += `<div class="render">${dateField()}<button class="gen" title="schreibt nach preview/${info.name}/single">Karten erzeugen</button>
     <div class="gen-out"></div></div>`;
   $('info').innerHTML = h;
