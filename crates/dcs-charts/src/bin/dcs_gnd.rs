@@ -17,7 +17,7 @@ fn main() {
     let out = PathBuf::from(get("--out").expect("--out"));
     let i = a.iter().position(|x| x == "--airfield").expect("--airfield");
     let names: Vec<String> = a[i + 1..].iter().take_while(|x| !x.starts_with("--")).cloned().collect();
-    let repo = std::env::var("DCS_GENERATOR").map(std::path::PathBuf::from).unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
+    let repo = std::env::var("DCS_GENERATOR").map(std::path::PathBuf::from).expect("set DCS_GENERATOR to the chart generator folder");
     let preset = read(repo.join("presets").join(format!("{m}.json")));
     let review = read(repo.join("reports").join(&m).join("runway_review.json"));
     let charted: Vec<String> = review

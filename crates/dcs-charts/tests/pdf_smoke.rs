@@ -1,7 +1,8 @@
 //! PDF export: two sheets of the generator's reference set (preview/_ref) into one PDF (skipped without them)
 #[test]
 fn pdf_two_pages() {
-    let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../preview/_ref/Caucasus/svg");
+    let Ok(g) = std::env::var("DCS_GENERATOR") else { return };
+    let d = std::path::Path::new(&g).join("preview/_ref/Caucasus/svg");
     let a = d.join("GND_UGKO_Kutaisi_P1.svg");
     let b = d.join("PAR_UGKO_Kutaisi_P2.svg");
     if !a.exists() || !b.exists() {

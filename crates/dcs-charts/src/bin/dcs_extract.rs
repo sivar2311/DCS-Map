@@ -2,13 +2,13 @@
 //! Rust port of extract/dcs_extract.py: writes <out>/<display name with underscores>.json.
 
 use dcs_charts::extract::{extract_one, MapCtx};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let get = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
     let terrain = PathBuf::from(get("--terrain").expect("--terrain"));
-    let repo = std::env::var("DCS_GENERATOR").map(std::path::PathBuf::from).unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
+    let repo = std::env::var("DCS_GENERATOR").map(std::path::PathBuf::from).expect("set DCS_GENERATOR to the chart generator folder");
     let tname = terrain.file_name().unwrap().to_string_lossy().to_string();
     let out = get("--out").map(PathBuf::from).unwrap_or_else(|| repo.join("data").join(&tname));
     let i = a.iter().position(|x| x == "--airfield").expect("--airfield");

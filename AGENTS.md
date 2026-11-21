@@ -9,13 +9,13 @@ Read this file and `README.md` before you change anything. Plans and decisions: 
 
 ## Relation to the chart generator
 
-The folder above `viewer/` holds the **Python chart generator** (`build_charts.py`, `extract/`, `render/`, its own
+A separate repository holds the **Python chart generator** (`build_charts.py`, `extract/`, `render/`, its own
 `AGENTS.md`). It produces the published kneeboard chart sets and is the **reference** for this port.
 
 - **Never change the generator** from viewer work (owner, 2026-11-20). The viewer reads nothing from it at run time
   and builds without it.
 - Only the check tools in `tools/` use it, read-only, to compare the Rust port with the Python reference
-  (generator folder: `DCS_GENERATOR`, default the parent of `viewer/`).
+  (generator folder: env `DCS_GENERATOR`, required, e.g. `C:/Users/boris/Desktop/Neuer Ordner`).
 - A chart rule that changes in the generator is ported here afterwards and checked with the tools below.
   The file formats of DCS (surface5, sup5, scn5, rn4/rn5, Lua tables, TRITYPE bits) are documented in the generator's
   `AGENTS.md`; the Rust readers must read them the same way.
@@ -64,12 +64,12 @@ Build the crates first (`cargo build --release` in `crates/dcs-core` and `crates
 
 | Command | Checks |
 |---|---|
-| `python viewer/tools/check_core.py` | dcs-core readers against the Python readers |
-| `python viewer/tools/check_select.py` | selection and naming (`select.rs`) |
-| `python viewer/tools/check_gnd.py` | every sheet of the sample (GND, hold, PAR) against `preview/_ref` of the generator: SVG bytes, PNG pixels |
-| `python viewer/tools/compare_engines.py render/compare` | extraction: reference set `preview/_ref` (Python), Rust set, comparison |
+| `python tools/check_core.py` | dcs-core readers against the Python readers |
+| `python tools/check_select.py` | selection and naming (`select.rs`) |
+| `python tools/check_gnd.py` | every sheet of the sample (GND, hold, PAR) against `preview/_ref` of the generator: SVG bytes, PNG pixels |
+| `python tools/compare_engines.py render/compare` | extraction: reference set `preview/_ref` (Python), Rust set, comparison |
 
 ## Release
 
-`cargo build --release` in `src-tauri`, then copy `target/release/dcs-map-viewer.exe` into `../dist/DCS Map Viewer/`
+`cargo build --release` in `src-tauri`, then copy `target/release/dcs-map-viewer.exe` into `dist/DCS Map Viewer/`
 next to `Liesmich.txt` (German user notes). The folder must not contain test data when it is passed on.

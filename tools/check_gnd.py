@@ -5,12 +5,12 @@ Draws every sheet of the sample (tools/compare_sample.json) with the Rust genera
 reference data (preview/_ref/<Map>/data) and compares them with the reference sheets in preview/_ref/<Map>:
 SVG byte for byte (reported), PNG pixel for pixel (acceptance).
 
-  python viewer/tools/check_gnd.py [--ref preview/_ref] [--out preview/_rust_gnd]   (cargo build --release in dcs-charts first)
+  python tools/check_gnd.py [--ref preview/_ref] [--out preview/_rust_gnd]   (cargo build --release in dcs-charts first)
 """
 import argparse, glob, json, os, subprocess, sys
 
 VIEWER = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-ROOT = os.environ.get('DCS_GENERATOR') or os.path.abspath(os.path.join(VIEWER, '..'))   # Python generator (reference)
+ROOT = os.environ.get('DCS_GENERATOR') or sys.exit('set DCS_GENERATOR to the chart generator folder (Python reference)')   # Python generator (reference)
 EXE = os.path.join(VIEWER, 'crates', 'dcs-charts', 'target', 'release', 'dcs_gnd.exe')
 TERRAINS = os.environ.get('DCS_TERRAINS', r'C:\Program Files\DCS World\Mods\terrains')
 
@@ -27,7 +27,7 @@ def main():
     ap.add_argument('--out', default=os.path.join(ROOT, 'preview', '_rust_gnd'))
     a = ap.parse_args()
     if not os.path.exists(EXE):
-        sys.exit('build dcs-charts first: cd viewer/crates/dcs-charts && cargo build --release')
+        sys.exit('build dcs-charts first: cd crates/dcs-charts && cargo build --release')
     sample = {k: v for k, v in json.load(open(os.path.join(VIEWER, 'tools', 'compare_sample.json'), encoding='utf-8')).items()
               if not k.startswith('_')}
     bad = 0

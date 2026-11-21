@@ -6,13 +6,13 @@ taxi network (edges, nodes), rn4 runway ends, scene objects within 1500 m, groun
 (count and mean height per TRITYPE), projection and magnetic variation at the centre, beacons, radio, towns and
 the ME map meshes per category. Numbers are rounded to 6 decimals; the check allows 2e-6.
 
-  python viewer/tools/check_core.py [--map Caucasus] [--keep]
+  python tools/check_core.py [--map Caucasus] [--keep]
 (builds dcs-core/target/release/core_dump.exe first: cargo build --release in dcs-core)
 """
 import argparse, json, os, subprocess, sys
 
 VIEWER = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-ROOT = os.environ.get('DCS_GENERATOR') or os.path.abspath(os.path.join(VIEWER, '..'))   # Python generator (reference)
+ROOT = os.environ.get('DCS_GENERATOR') or sys.exit('set DCS_GENERATOR to the chart generator folder (Python reference)')   # Python generator (reference)
 sys.path[:0] = [ROOT, os.path.join(ROOT, 'extract')]
 TERRAINS = os.environ.get('DCS_TERRAINS', 'C:/Program Files/DCS World/Mods/terrains')
 EXE = os.path.join(VIEWER, 'crates', 'dcs-core', 'target', 'release', 'core_dump.exe')
@@ -98,7 +98,7 @@ def main():
     ap.add_argument('--map', nargs='+')
     a = ap.parse_args()
     if not os.path.exists(EXE):
-        sys.exit('build dcs-core first: cd viewer/crates/dcs-core && cargo build --release')
+        sys.exit('build dcs-core first: cd crates/dcs-core && cargo build --release')
     sample = {k: v for k, v in json.load(open(os.path.join(VIEWER, 'tools', 'compare_sample.json'), encoding='utf-8')).items()
               if not k.startswith('_')}
     bad = 0

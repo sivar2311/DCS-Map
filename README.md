@@ -2,14 +2,13 @@
 
 Local 2D map viewer for DCS World terrains, rendered live from the installed terrain files (read-only).
 A [Tauri 2](https://tauri.app) app: Rust backend, Leaflet frontend. Nothing is published or uploaded.
-A project of its own: it needs nothing from the chart generator in the parent folder (see `AGENTS.md`).
+A project of its own: it needs nothing from the separate Python chart generator (see `AGENTS.md`).
 
 ## Run
 
 Needs Rust, Node.js and a local DCS World installation.
 
 ```powershell
-cd viewer
 npm install          # Tauri CLI and Leaflet (copied to src/vendor)
 npm run dev          # build and start
 ```
@@ -27,7 +26,7 @@ The DCS installation is found automatically (config, `DCS_TERRAINS`, registry, u
 - Tiles are served on the custom protocol `tile://localhost/<map>/<layer>/<z>/<x>/<y>.png` (`<layer>` = style or overlay) (`http://tile.localhost/…` on Windows).
 - `src/`: plain HTML/JS, no bundler. Leaflet uses a simple CRS in DCS metres (lat = x north, lng = z east).
 
-The DCS readers are in `crates/dcs-core`, the chart generator in `crates/dcs-charts`. The file formats are documented in the generator's `AGENTS.md` (parent folder); the Rust readers must read them like the Python reference.
+The DCS readers are in `crates/dcs-core`, the chart generator in `crates/dcs-charts`. The file formats are documented in the `AGENTS.md` of the Python chart generator (separate repository, `DCS_GENERATOR`); the Rust readers must read them like the Python reference.
 
 ## Features
 

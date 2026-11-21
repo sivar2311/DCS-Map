@@ -4,10 +4,10 @@
 Every stage of the Rust port must reproduce the Python generator (docs/rust-port-plan.md, "Vergleichsverfahren"):
 data JSON field by field (coordinates within 1 mm, everything else exact), SVG sheets byte for byte.
 
-  python viewer/tools/compare_engines.py render --engine python --out preview/_ref          (sample, a few minutes)
-  python viewer/tools/compare_engines.py render --engine rust   --out preview/_rust
-  python viewer/tools/compare_engines.py compare preview/_ref preview/_rust
-  python viewer/tools/compare_engines.py render --engine python --all --out preview/_ref_all  (every airfield: end of a phase)
+  python tools/compare_engines.py render --engine python --out preview/_ref          (sample, a few minutes)
+  python tools/compare_engines.py render --engine rust   --out preview/_rust
+  python tools/compare_engines.py compare preview/_ref preview/_rust
+  python tools/compare_engines.py render --engine python --all --out preview/_ref_all  (every airfield: end of a phase)
 
 The sample (tools/compare_sample.json) covers the difficult cases of every map; --map limits it to some maps,
 --airfield picks airfields of one map.
@@ -19,7 +19,7 @@ stay untouched. `compare` exits with 1 when anything differs and writes <A>/comp
 import argparse, filecmp, glob, json, math, os, re, shutil, subprocess, sys
 
 VIEWER = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-ROOT = os.environ.get('DCS_GENERATOR') or os.path.abspath(os.path.join(VIEWER, '..'))   # Python generator (reference)
+ROOT = os.environ.get('DCS_GENERATOR') or sys.exit('set DCS_GENERATOR to the chart generator folder (Python reference)')   # Python generator (reference)
 TERRAINS = os.environ.get('DCS_TERRAINS', 'C:/Program Files/DCS World/Mods/terrains')
 TOL = 0.001                 # metres (grid coordinates); lat/lon: the same distance in degrees
 TOL_DEG = 0.001 / 111000
@@ -57,7 +57,7 @@ RUST_EXTRACT = os.path.join(VIEWER, 'crates', 'dcs-charts', 'target', 'release',
 def render_rust(m, out, airfields):
     """stages ported so far: extraction (phase 2) in Rust, drawing still in Python from the Rust data"""
     if not os.path.exists(RUST_EXTRACT):
-        sys.exit('build dcs-charts first: cd viewer/crates/dcs-charts && cargo build --release')
+        sys.exit('build dcs-charts first: cd crates/dcs-charts && cargo build --release')
     dst = os.path.join(out, m)
     if os.path.exists(dst):
         shutil.rmtree(dst)

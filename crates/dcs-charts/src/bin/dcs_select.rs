@@ -4,7 +4,6 @@
 
 use dcs_charts::select::{naming, review_entry};
 use serde_json::{json, Map, Value};
-use std::path::Path;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -12,7 +11,7 @@ fn main() {
     let m = get("--map").expect("--map");
     let i = a.iter().position(|x| x == "--airfield").expect("--airfield");
     let names: Vec<String> = a[i + 1..].iter().take_while(|x| !x.starts_with("--")).cloned().collect();
-    let repo = std::env::var("DCS_GENERATOR").map(std::path::PathBuf::from).unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
+    let repo = std::env::var("DCS_GENERATOR").map(std::path::PathBuf::from).expect("set DCS_GENERATOR to the chart generator folder");
     let read = |p: std::path::PathBuf| -> Value { std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null) };
     let preset = read(repo.join("presets").join(format!("{m}.json")));
     let review = read(repo.join("reports").join(&m).join("runway_review.json"));
