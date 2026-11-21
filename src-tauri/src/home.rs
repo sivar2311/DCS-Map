@@ -72,7 +72,7 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 pub fn set_data_dir(path: &str, copy: bool) -> Result<(), String> {
     let target = if path.is_empty() { default_dir() } else { PathBuf::from(path) };
     if !writable(&target) {
-        return Err(format!("{}: nicht beschreibbar", target.display()));
+        return Err(format!("err.not_writable|{}", target.display()));
     }
     let cur = home().dir.clone();
     if copy && target != cur {

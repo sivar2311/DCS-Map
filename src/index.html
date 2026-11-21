@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,14 +9,14 @@
 </head>
 <body>
   <header>
-    <select id="map-select" title="Karte"></select>
-    <span class="search-box"><input id="search" type="search" placeholder="Suchen: Ort, Flugplatz, ICAO (Strg+F)" autocomplete="off" spellcheck="false"><button id="search-drop" title="Alle Flugplätze" tabindex="-1">▾</button><div id="search-list"></div></span>
-    <select id="style-select" title="Kartenstil"></select>
-    <button id="layers-btn" title="Ebenen">Ebenen</button>
-    <button id="measure" title="Strecke messen (M)">Messen</button>
+    <select id="map-select" data-i18n-title="ui.map"></select>
+    <span class="search-box"><input id="search" type="search" data-i18n-placeholder="ui.search" autocomplete="off" spellcheck="false"><button id="search-drop" data-i18n-title="ui.search_all" tabindex="-1">▾</button><div id="search-list"></div></span>
+    <select id="style-select" data-i18n-title="ui.style"></select>
+    <button id="layers-btn" data-i18n-title="ui.layers" data-i18n="ui.layers"></button>
+    <button id="measure" data-i18n-title="ui.measure_tip" data-i18n="ui.measure"></button>
     <span id="status"></span>
-    <button id="batch-btn" title="Flugplätze in der Liste links anhaken">⤓ Export …</button>
-    <button id="settings-btn" title="Einstellungen">Einstellungen</button>
+    <button id="batch-btn" data-i18n-title="batch.hint">⤓ Export …</button>
+    <button id="settings-btn" data-i18n-title="ui.settings" data-i18n="ui.settings"></button>
   </header>
   <div id="subbar"></div>
   <div id="layers"></div>
@@ -33,6 +33,7 @@
     <span id="measure-out"></span>
   </footer>
   <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="i18n.js"></script>
   <script src="geo.js"></script>
   <script src="navsym.js"></script>
   <script src="main.js"></script>

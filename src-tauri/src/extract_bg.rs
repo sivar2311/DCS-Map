@@ -151,7 +151,7 @@ pub fn run(app: &tauri::AppHandle, terrain: &Path, map: &str) -> Result<(), Stri
         emit(app, map, 0, 0, "", None, true);
         return Ok(());
     }
-    emit(app, map, 0, todo.len(), "DCS-Dateien werden geladen", None, false);
+    emit(app, map, 0, todo.len(), "@loading", None, false);
     let m = dcs_charts::extract::MapCtx::open(terrain, &home::home().dir)?;
     let t0 = std::time::Instant::now();
     let mut done: Vec<String> = done_before.clone();

@@ -1,8 +1,10 @@
 # Plan: Kartengenerator in Rust (Viewer ohne Python, ohne DCS-Skript)
 
+> **Hinweis (2026-11-21):** Geschrieben, als der Viewer noch Teil des Generator-Repos war. Pfade wie `extract/`, `render/`, `build_charts.py`, `preview/` und `tools/` (Python) beziehen sich auf das Generator-Repo (`DCS_GENERATOR`); `viewer/…` ist heute die Wurzel dieses Repos.
+
 Stand 2026-11-20. Ergänzt [architecture-review.md](architecture-review.md), Schritt 5 (`dcs-core`).
 
-> **Umzug (2026-11-20):** Der Viewer ist ein eigenes Projekt in `viewer/`. `dcs-core/` und `dcs-charts/` liegen jetzt in `viewer/crates/`, die Prüfskripte in `viewer/tools/`; Pfade unten sind relativ zum alten Stand. **Abspaltung (2026-11-21):** Der Viewer ist jetzt ein eigenes Repository (`D:/dev/DCS Map`); `viewer/` entfällt in allen Pfaden, der Generator wird über `DCS_GENERATOR` gefunden. Der Viewer ruft Python nicht mehr auf (`DCS_CHARTS_ENGINE` entfällt); der Python-Generator bleibt nur Referenz für die Prüfungen.
+> **Umzug (2026-11-20):** Der Viewer ist ein eigenes Projekt in `viewer/`. `dcs-core/` und `dcs-charts/` liegen jetzt in `viewer/crates/`, die Prüfskripte in `viewer/tools/`; Pfade unten sind relativ zum alten Stand. Der Viewer ruft Python nicht mehr auf (`DCS_CHARTS_ENGINE` entfällt); der Python-Generator bleibt nur Referenz für die Prüfungen.
 
 ## Ziel
 

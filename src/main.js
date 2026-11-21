@@ -5,13 +5,10 @@ const TILE_BASE = navigator.userAgent.includes('Windows') ? 'http://tile.localho
 const $ = (id) => document.getElementById(id);
 let map, base, info, measuring = false, mPts = [], mLayer;
 
-const STYLE_NAMES = { landuse: 'Landnutzung', memap: 'ME-Karte', topo: 'Topografisch', chart: 'Kartenstil' };
 // drawing order bottom to top
-const OVERLAYS = [
-  ['water', 'Gewässer'], ['towns', 'Ortsflächen'], ['power', 'Stromleitungen'], ['rail', 'Bahn'],
-  ['roads', 'Straßen'], ['borders', 'Grenzen'], ['mgrs', 'MGRS-Gitter'], ['lines', 'ME-Linien'],
-];
-const LABELS = [['afmap', 'Flugplatzgrafik'], ['airfields', 'Flugplätze'], ['placenames', 'Ortsnamen'], ['navaids', 'Navaids']];
+// texts: layer.<key> in src/i18n/*.json
+const OVERLAYS = ['water', 'towns', 'power', 'rail', 'roads', 'borders', 'mgrs', 'lines'].map((k) => [k]);
+const LABELS = ['afmap', 'airfields', 'placenames', 'navaids'].map((k) => [k]);
 const DEFAULT_ON = ['water', 'roads', 'rail', 'borders', 'afmap', 'airfields', 'placenames'];
 
 const store = {
@@ -60,15 +57,15 @@ function applyLayers() {
   updateLabels();
 }
 
-const KINDS = [['civil', 'Zivil'], ['military', 'Militär'], ['soviet', 'Ehem. sowjetisch'], ['airfield', 'Flugplatz'],
-  ['road', 'Straßenstrecke'], ['grass', 'Graspiste'], ['heli', 'Hubschrauber']];
+// texts: kind.<key> (filter), kindname.<key> (info box)
+const KINDS = ['civil', 'military', 'soviet', 'airfield', 'road', 'grass', 'heli'].map((k) => [k]);
 let kindsOn = new Set(store.get('kinds', KINDS.map((k) => k[0])));
 const kindOk = (a) => kindsOn.has(a.kind);
 
 function renderLayerPanel() {
-  const row = ([k, n], ok) => `<label class="${ok ? '' : 'na'}"><input type="checkbox" data-k="${k}" ${enabled.has(k) ? 'checked' : ''} ${ok ? '' : 'disabled'}> ${n}</label>`;
-  $('layers').innerHTML = '<h4>Ebenen (ME-Karte)</h4>' + OVERLAYS.map((o) => row(o, available.includes(o[0]))).join('')
-    + '<h4>Beschriftung</h4>' + LABELS.map((o) => row(o, true)).join('');
+  const row = ([k], ok) => `<label class="${ok ? '' : 'na'}"><input type="checkbox" data-k="${k}" ${enabled.has(k) ? 'checked' : ''} ${ok ? '' : 'disabled'}> ${t(`layer.${k}`)}</label>`;
+  $('layers').innerHTML = `<h4>${t('layers.me')}</h4>` + OVERLAYS.map((o) => row(o, available.includes(o[0]))).join('')
+    + `<h4>${t('layers.labels')}</h4>` + LABELS.map((o) => row(o, true)).join('');
   $('layers').querySelectorAll('input[data-k]').forEach((cb) => {
     cb.onchange = () => { cb.checked ? enabled.add(cb.dataset.k) : enabled.delete(cb.dataset.k); applyLayers(); };
   });
@@ -88,9 +85,9 @@ function renderSubbar() {
     bindYear(bar, () => runHooks(hooks.year));
   }
   const k = bar.querySelector('.kinds');
-  k.innerHTML = KINDS.map(([kk, n]) => {
+  k.innerHTML = KINDS.map(([kk]) => {
     const c = fields.filter((a) => a.kind === kk).length;
-    return `<label class="${c ? '' : 'na'}"><input type="checkbox" data-kind="${kk}" ${kindsOn.has(kk) ? 'checked' : ''} ${c ? '' : 'disabled'}> ${n} <small>${c}</small></label>`;
+    return `<label class="${c ? '' : 'na'}"><input type="checkbox" data-kind="${kk}" ${kindsOn.has(kk) ? 'checked' : ''} ${c ? '' : 'disabled'}> ${t(`kind.${kk}`)} <small>${c}</small></label>`;
   }).join('');
   k.querySelectorAll('input[data-kind]').forEach((cb) => {
     cb.onchange = () => {
@@ -216,6 +213,9 @@ function drawAirfields(b, z) {
   }
 }
 
+// remaining time of a progress bar (' · about 1:05 left'), empty when unknown
+const leftText = (s) => (s == null ? '' : t('progress.left', { time: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }));
+
 // background extraction when a map is opened (once per map): progress bar with a note
 async function loadOverlay(name) {
   overlay = await invoke('airfield_overlay', { name });
@@ -228,7 +228,7 @@ window.__TAURI__.event.listen('extract-progress', async (e) => {
   const bar = $('xbar');
   if (p.done) {
     bar.classList.remove('open');
-    if (p.error) { $('status').textContent = `Einlesen fehlgeschlagen: ${p.error}`; return; }
+    if (p.error) { $('status').textContent = t('extract.failed', { error: I18n.err(p.error) }); return; }
     if (p.total) {                                   // something was extracted: names, kinds and layer are new
       fields = await invoke('airfields', { name: info.name });
       for (const k in details) delete details[k];
@@ -239,12 +239,12 @@ window.__TAURI__.event.listen('extract-progress', async (e) => {
     return;
   }
   bar.classList.add('open');
-  const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const what = p.what === '@loading' ? t('extract.loading') : p.what;
   bar.querySelector('.t').textContent = p.n
-    ? `Flugplatzdaten werden eingelesen: ${p.n} / ${p.total} · ${p.what}${p.left != null ? ` · noch ca. ${mmss(p.left)}` : ''}`
-    : `${p.what} …`;
+    ? t('extract.progress', { n: p.n, total: p.total, what, left: leftText(p.left) })
+    : `${what} …`;
   bar.querySelector('.pbar div').style.width = `${p.total ? 100 * p.n / p.total : 0}%`;
-  bar.querySelector('.sub').textContent = 'Das geschieht nur einmal pro Karte (und nach einem DCS-Update). Die Karte ist währenddessen benutzbar.';
+  bar.querySelector('.sub').textContent = t('extract.note');
   if (p.n - xLast >= 20) { xLast = p.n; loadOverlay(info.name); }
 });
 
@@ -255,15 +255,14 @@ window.__TAURI__.event.listen('draw-progress', (e) => {
   const bar = $('xbar');
   if (p.done) { bar.classList.remove('open'); return; }
   bar.classList.add('open');
-  const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  bar.querySelector('.t').textContent = `Kartenblätter werden erzeugt: ${p.n} / ${p.total} · ${p.what}${p.left != null ? ` · noch ca. ${mmss(p.left)}` : ''}`;
+  bar.querySelector('.t').textContent = t('draw.progress', { n: p.n, total: p.total, what: p.what, left: leftText(p.left) });
   bar.querySelector('.pbar div').style.width = `${p.total ? 100 * p.n / p.total : 0}%`;
-  bar.querySelector('.sub').textContent = 'Das geschieht nur einmal pro Karte (und nach einem Update). Die Karte ist währenddessen benutzbar.';
+  bar.querySelector('.sub').textContent = t('draw.note');
 });
 
 // view: start view from the command line {center: [x, z] | ll: [lat, lon], zoom}
 async function openMap(name, view = null) {
-  $('status').textContent = `${name} wird geladen …`;
+  $('status').textContent = t('map.loading', { name });
   info = await invoke('open_map', { name });
   $('status').textContent = '';
   store.set('map', name);
@@ -274,10 +273,8 @@ async function openMap(name, view = null) {
   for (const k in labelLayers) delete labelLayers[k];
   base = null;
   map = L.map('map', { crs: crsFor(info.top_mpp), minZoom: 0, maxZoom: info.max_zoom + 1, zoomSnap: 1, attributionControl: false });
-  const sel = $('style-select');
-  sel.innerHTML = info.styles.map((s) => `<option value="${s}">${STYLE_NAMES[s] || s}</option>`).join('');
   if (!info.styles.includes(style)) style = info.styles[0];
-  sel.value = style;
+  renderStyles();
   setStyle(style);
   const [x0, z0, x1, z1] = info.extent;
   map.fitBounds([[x0, z0], [x1, z1]]);
@@ -306,6 +303,12 @@ async function openMap(name, view = null) {
   applyLayers();
 }
 
+function renderStyles() {
+  const sel = $('style-select');
+  sel.innerHTML = info.styles.map((s) => `<option value="${s}">${t(`style.${s}`)}</option>`).join('');
+  sel.value = style;
+}
+
 let pending = null;
 function onMove(e) {
   pending = e.latlng;
@@ -331,7 +334,7 @@ async function onClick(e) {
     let txt = `${(grid / 1000).toFixed(2)} km  ${(grid / 1852).toFixed(2)} NM`;
     if (la && lb) {
       const g = Geo.inverse(la[0], la[1], lb[0], lb[1]);
-      txt = `${(g.dist / 1000).toFixed(2)} km  ${(g.dist / 1852).toFixed(2)} NM  ${g.bearing.toFixed(0).padStart(3, '0')}° rw`;
+      txt = `${(g.dist / 1000).toFixed(2)} km  ${(g.dist / 1852).toFixed(2)} NM  ${t('measure.bearing', { deg: g.bearing.toFixed(0).padStart(3, '0') })}`;
     }
     $('measure-out').textContent = txt;
     L.tooltip({ permanent: true, className: 'measure-label', direction: 'center' })
@@ -346,6 +349,7 @@ function toggleMeasure() {
 }
 
 async function init() {
+  await I18n.use((await invoke('settings')).lang);
   $('settings-btn').onclick = () => openSettings();
   const maps = await invoke('list_maps');
   const sel = $('map-select');
@@ -366,7 +370,7 @@ async function init() {
     if (e.key === 'm' || e.key === 'M') toggleMeasure();
   });
   if (maps.length) openMap(sel.value, args);
-  else { $('status').textContent = NO_DCS; openSettings(); }
+  else { $('status').textContent = t('map.no_dcs'); openSettings(); }
 }
 init();
 
@@ -376,25 +380,22 @@ async function loadDetails(a) {
   return details[a.name];
 }
 
-const KIND_NAMES = { civil: 'Ziviler Flughafen', military: 'Militärflugplatz', soviet: 'Ehem. sowjetischer Flugplatz',
-  airfield: 'Flugplatz', road: 'Straßenstrecke', grass: 'Graspiste', heli: 'Hubschrauberlandeplatz' };
-
 // name, kind and data table of an airfield: the hover card and the top of the info box
 function infoHead(a, d) {
   const row = (k, v) => (v ? `<tr><th>${k}</th><td>${v}</td></tr>` : '');
   let h = `<h3>${a.name}${a.code ? ` <span>${a.code}</span>` : ''}</h3>`;
   if (a.second_name) h += `<div class="sub">${a.second_name}</div>`;
-  h += `<div class="sub">${KIND_NAMES[a.kind] || a.kind}</div><table>`;
+  h += `<div class="sub">${t(`kindname.${a.kind}`)}</div><table>`;
   if (d) {
-    if (d.elevation_m != null) h += row('Höhe', `${Math.round(d.elevation_m * 3.28084)} ft (${Math.round(d.elevation_m)} m)`);
+    if (d.elevation_m != null) h += row(t('info.elev'), `${Math.round(d.elevation_m * 3.28084)} ft (${Math.round(d.elevation_m)} m)`);
     for (const r of d.runways || []) {
       const len = r.length ? `${Math.round(r.length)} m (${Math.round(r.length * 3.28084)} ft)` : '';
-      h += row(`Piste ${r.name_a}/${r.name_b}`, `${len}${r.width ? ` × ${Math.round(r.width)} m` : ''}${r.grass ? ' · Gras' : ''}`);
+      h += row(t('info.runway', { name: `${r.name_a}/${r.name_b}` }), `${len}${r.width ? ` × ${Math.round(r.width)} m` : ''}${r.grass ? ` · ${t('info.grass')}` : ''}`);
     }
     const f = d.radio_mhz || {};
-    h += row('Frequenzen', ['VHF_HI', 'UHF', 'VHF_LOW', 'HF'].filter((k) => f[k]).map((k) => f[k].toFixed(3)).join(' · '));
+    h += row(t('info.freq'), ['VHF_HI', 'UHF', 'VHF_LOW', 'HF'].filter((k) => f[k]).map((k) => f[k].toFixed(3)).join(' · '));
   } else {
-    h += row('Daten', 'noch nicht eingelesen');
+    h += row(t('info.data'), t('info.not_read'));
   }
   return h + '</table>';
 }
@@ -528,7 +529,7 @@ function showSheets(out, sheets, grouped, saveHost = out) {
   } else {
     body = '<div class="thumbs">' + sheets.map(thumb).join('') + '</div>';
   }
-  const bar = '<div class="save"><button class="save-btn">Exportieren …</button><div class="save-out sub"></div></div>';
+  const bar = `<div class="save"><button class="save-btn">${t('save.button')}</button><div class="save-out sub"></div></div>`;
   out.innerHTML = body + (saveHost === out ? bar : '');
   if (saveHost && saveHost !== out) saveHost.innerHTML = bar;
   out.querySelectorAll('.thumbs img').forEach((img) => { img.onclick = () => openSheets(year, sheets, +img.dataset.i, stamp); });
@@ -542,8 +543,8 @@ function openSheets(year, sheets, i, stamp) {
   const show = (k) => {
     i = (k + sheets.length) % sheets.length;
     v.innerHTML = `<div class="bar"><span>${i + 1} / ${sheets.length} · ${esc(sheets[i])}</span><span>
-        <button class="prev" title="Vorheriges Blatt (←)">‹</button><button class="next" title="Nächstes Blatt (→)">›</button>
-        <button class="close" title="Schließen (Esc)">×</button></span></div>
+        <button class="prev" title="${t('sheet.prev')}">‹</button><button class="next" title="${t('sheet.next')}">›</button>
+        <button class="close" title="${t('sheet.close')}">×</button></span></div>
       <div class="pic"><img src="${sheetUrl(year, sheets[i], stamp)}"></div>`;
     v.querySelector('.prev').onclick = () => show(i - 1);
     v.querySelector('.next').onclick = () => show(i + 1);
@@ -574,8 +575,9 @@ async function saveCharts(sheets, out) {
     : kind.startsWith('pdf') ? `${afKey(sheets[0])}_${curYear}.pdf` : `${exportName(sheets[0], curYear)}.${kind}`;
   let picked;
   try {
-    picked = await invoke('save_dialog', { start: store.get('save-dir', null), file, kind, single: !several });
-  } catch (e) { msg.innerHTML = `<span class="err">Fehler: ${esc(e)}</span>`; return; }
+    picked = await invoke('save_dialog', { start: store.get('save-dir', null), file, kind, single: !several,
+      labels: { title: t('dialog.save_as'), pdf_each: several ? t('dialog.pdf_each') : 'PDF (*.pdf)', pdf_all: t('dialog.pdf_all') } });
+  } catch (e) { msg.innerHTML = `<span class="err">${t('ui.error', { e: esc(I18n.err(e)) })}</span>`; return; }
   if (!picked) return;
   const dir = picked.path.replace(/[\\/][^\\/]*$/, '');
   store.set('save-dir', dir);
@@ -583,25 +585,25 @@ async function saveCharts(sheets, out) {
   let plan;
   try {
     plan = await invoke('save_plan', { name: info.name, sheets, path: picked.path, kind: picked.kind });
-  } catch (e) { msg.innerHTML = `<span class="err">Fehler: ${esc(e)}</span>`; return; }
+  } catch (e) { msg.innerHTML = `<span class="err">${t('ui.error', { e: esc(I18n.err(e)) })}</span>`; return; }
   const ok = await confirmSave(plan, dir);
-  if (!ok) { msg.textContent = 'Nicht gespeichert.'; return; }
+  if (!ok) { msg.textContent = t('save.not_saved'); return; }
   msg.textContent = '';
   const box = $('save-progress');
-  box.innerHTML = `<div class="box"><div class="head"><b>Exportieren</b></div><div class="t sub">Start …</div>
-    <div class="pbar"><div></div></div><div class="go"><button class="cancel">Abbrechen</button></div></div>`;
+  box.innerHTML = `<div class="box"><div class="head"><b>${t('save.title')}</b></div><div class="t sub">${t('save.start')}</div>
+    <div class="pbar"><div></div></div><div class="go"><button class="cancel">${t('ui.cancel')}</button></div></div>`;
   box.classList.add('open');
-  box.querySelector('.cancel').onclick = () => { invoke('save_cancel'); box.querySelector('.t').textContent = 'Wird abgebrochen …'; };
+  box.querySelector('.cancel').onclick = () => { invoke('save_cancel'); box.querySelector('.t').textContent = t('save.cancelling'); };
   saveSink = (g) => {
     box.querySelector('.pbar div').style.width = `${g.total ? 100 * g.done / g.total : 0}%`;
-    if (g.file) box.querySelector('.t').textContent = `${g.file} · Blatt ${Math.min(g.done + 1, g.total)} von ${g.total}`;
+    if (g.file) box.querySelector('.t').textContent = t('save.sheet', { file: g.file, n: Math.min(g.done + 1, g.total), total: g.total });
   };
   try {
     const r = await invoke('save_write', { name: info.name, sheets, path: picked.path, kind: picked.kind });
     const n = r.files.length;
-    msg.innerHTML = (r.cancelled ? 'Abgebrochen. ' : '') + `${n} ${n === 1 ? 'Datei' : 'Dateien'} gespeichert in<br>${esc(dir)}`;
+    msg.innerHTML = (r.cancelled ? `${t('save.cancelled')} ` : '') + `${tn('save.done', n)}<br>${esc(dir)}`;
     if (!r.cancelled && n) invoke('open_saved', { files: r.files });   // a single PDF opens, else the folder
-  } catch (e) { msg.innerHTML = `<span class="err">Fehler: ${esc(e)}</span>`; }
+  } catch (e) { msg.innerHTML = `<span class="err">${t('ui.error', { e: esc(I18n.err(e)) })}</span>`; }
   saveSink = null;
   box.classList.remove('open');
 }
@@ -612,11 +614,11 @@ function confirmSave(plan, dir) {
   return new Promise((resolve) => {
     const p = $('save-confirm');
     const n = plan.filter((f) => f.exists).length;
-    p.innerHTML = `<div class="box"><div class="head"><b>Exportieren</b></div>
-      <div class="sub">${plan.length} ${plan.length === 1 ? 'Datei' : 'Dateien'} in ${esc(dir)}${n ? ` · ${n} ${n === 1 ? 'wird' : 'werden'} überschrieben` : ''}</div>
+    p.innerHTML = `<div class="box"><div class="head"><b>${t('save.title')}</b></div>
+      <div class="sub">${tn('save.files', plan.length, { dir: esc(dir) })}${n ? ` · ${tn('save.overwritten', n)}` : ''}</div>
       <div class="files">${plan.map((f) => `<div class="${f.exists ? 'over' : 'new'}"><span>${esc(f.file.replace(/^.*[\\/]/, ''))}</span>
-        <small>${f.exists ? 'überschreiben' : 'neu'}</small></div>`).join('')}</div>
-      <div class="go"><button class="cancel">Abbrechen</button><button class="ok">Exportieren</button></div></div>`;
+        <small>${f.exists ? t('save.overwrite') : t('save.new')}</small></div>`).join('')}</div>
+      <div class="go"><button class="cancel">${t('ui.cancel')}</button><button class="ok">${t('save.title')}</button></div></div>`;
     p.classList.add('open');
     const done = (v) => { p.classList.remove('open'); document.removeEventListener('keydown', key, true); resolve(v); };
     const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } else if (e.key === 'Enter') { e.stopPropagation(); done(true); } };
@@ -631,7 +633,7 @@ function confirmSave(plan, dir) {
 // the sheets are drawn without variation; it is set in for this year when they are shown or saved (GND: course
 // numbers and north arrow). Dropdown: preset year on top, then every year down to 1900; typing a year jumps to it
 function yearField() {
-  return `<div class="mdate"><span title="Jahr der Missweisung (magnetische Kurse, VAR im Nordpfeil der GND-Blätter)">Missweisung</span>
+  return `<div class="mdate"><span title="${t('year.tip')}">${t('year.label')}</span>
     <div class="ypick"><button class="ycur" type="button"></button><div class="ylist"></div></div></div>`;
 }
 async function bindYear(root, onChange) {
@@ -641,11 +643,11 @@ async function bindYear(root, onChange) {
   const refresh = async () => {
     st = await invoke('map_years', { name: info.name, airfields: [] });
     curYear = st.year;
-    btn.innerHTML = `${st.year}${st.year === st.preset ? ' <small>(Preset)</small>' : ''} ▾`;
+    btn.innerHTML = `${st.year}${st.year === st.preset ? ` <small>${t('year.preset')}</small>` : ''} ▾`;
   };
   const rows = () => {
     const out = [];
-    if (st.preset != null) out.push({ y: st.preset, label: `${st.preset} <small>(Preset)</small>` }, { sep: true });
+    if (st.preset != null) out.push({ y: st.preset, label: `${st.preset} <small>${t('year.preset')}</small>` }, { sep: true });
     for (let y = new Date().getFullYear(); y >= 1900; y--) if (y !== st.preset) out.push({ y, label: `${y}` });
     return out;
   };
@@ -690,10 +692,12 @@ async function bindYear(root, onChange) {
 }
 
 // ---------------------------------------------------------------- info box: sheets of one airfield for the year
+let infoAf = null;                                  // airfield of the open info box (redrawn on a language change)
 async function showInfo(a) {
   hideHover();
+  infoAf = a;
   const d = await loadDetails(a);
-  let h = `<button class="close" title="Schließen">×</button>` + infoHead(a, d);
+  let h = `<button class="close" title="${t('ui.close')}">×</button>` + infoHead(a, d);
   h += `<div class="render"><div class="gen-note sub"></div><div class="gen-out"></div></div>`;
   $('info').innerHTML = h;
   $('info').classList.add('open');
@@ -706,8 +710,8 @@ async function showInfo(a) {
     ]);
     if ($('info').querySelector('.render') !== box) return;    // another airfield was opened meanwhile
     const st = status[a.name];
-    note.textContent = st === 'ok' ? '' : st === 'nodata' ? 'Noch nicht eingelesen …'
-      : cached.length ? 'Wird aktualisiert …' : 'Blätter werden erzeugt …';
+    note.textContent = st === 'ok' ? '' : st === 'nodata' ? t('info.wait_data')
+      : cached.length ? t('info.updating') : t('info.drawing');
     if (st !== 'ok') invoke('prioritize', { airfields: [a.name] });
     showSheets(out, cached, false);
   };
@@ -724,24 +728,33 @@ window.__TAURI__.event.listen('sheets-ready', (e) => {
 });
 
 // ---------------------------------------------------------------- settings: DCS installation, data folder
-const NO_DCS = 'DCS nicht gefunden: unter „Einstellungen“ den DCS-Ordner wählen';
 async function openSettings() {
   const p = $('settings');
   const s = await invoke('settings');
-  p.innerHTML = `<div class="box"><div class="head"><b>Einstellungen</b><button class="close" title="Schließen">×</button></div>
-    <label class="sub">DCS-Installation (Ordner mit Mods\\terrains)</label>
-    <div class="row"><input class="dcs" type="text" spellcheck="false" value="${esc(s.configured || s.dcs || '')}" placeholder="nicht gefunden">
-      <button class="browse-dcs">Durchsuchen …</button></div>
-    <div class="sub">${s.configured ? 'Selbst gewählt.' : s.dcs ? 'Automatisch gefunden.' : 'Nicht gefunden: bitte wählen.'} Leer lassen = automatisch suchen.</div>
-    <label class="sub">Datenordner (Einstellungen, Presets, eingelesene Daten, Kartenblätter)</label>
+  const langs = [['', t('settings.lang_auto')], ...Object.entries(I18n.LANGS)];
+  p.innerHTML = `<div class="box"><div class="head"><b>${t('ui.settings')}</b><button class="close" title="${t('ui.close')}">×</button></div>
+    <label class="sub">${t('settings.lang')}</label>
+    <div class="row"><select class="lang">${langs.map(([k, n]) => `<option value="${k}" ${k === (s.lang || '') ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
+    <label class="sub">${esc(t('settings.dcs'))}</label>
+    <div class="row"><input class="dcs" type="text" spellcheck="false" value="${esc(s.configured || s.dcs || '')}" placeholder="${t('settings.not_found')}">
+      <button class="browse-dcs">${t('settings.browse')}</button></div>
+    <div class="sub">${s.configured ? t('settings.chosen') : s.dcs ? t('settings.found') : t('settings.missing')} ${t('settings.empty_auto')}</div>
+    <label class="sub">${t('settings.data')}</label>
     <div class="row"><input class="data" type="text" spellcheck="false" value="${esc(s.home)}">
-      <button class="browse-data">Durchsuchen …</button></div>
-    <div class="sub">${s.custom ? 'Selbst gewählt.' : 'Standard.'} Leer lassen = Standard (${esc(s.default)}).</div>
-    <label class="sub"><input type="checkbox" class="copy" checked> vorhandene Daten in den neuen Ordner mitnehmen</label>
-    ${s.fallback ? '<div class="warn">Der Ordner des Programms ist nicht beschreibbar (z. B. unter C:\\Program Files): die Daten liegen deshalb unter %LOCALAPPDATA%.</div>' : ''}
-    <div class="sub">Ein anderer Datenordner startet den Viewer neu.</div>
+      <button class="browse-data">${t('settings.browse')}</button></div>
+    <div class="sub">${s.custom ? t('settings.chosen') : t('settings.default')} ${t('settings.empty_default', { dir: esc(s.default) })}</div>
+    <label class="sub"><input type="checkbox" class="copy" checked> ${t('settings.copy')}</label>
+    ${s.fallback ? `<div class="warn">${esc(t('settings.fallback'))}</div>` : ''}
+    <div class="sub">${t('settings.restart')}</div>
     <div class="err"></div>
-    <div class="go"><button class="save">Übernehmen</button></div></div>`;
+    <div class="go"><button class="save">${t('settings.apply')}</button></div></div>`;
+  // the language applies at once, without 'Apply'
+  p.querySelector('.lang').onchange = async (e) => {
+    await invoke('set_lang', { lang: e.target.value });
+    await I18n.use(e.target.value);
+    relabel();
+    openSettings();
+  };
   p.classList.add('open');
   const close = () => p.classList.remove('open');
   p.querySelector('.close').onclick = close;
@@ -749,20 +762,20 @@ async function openSettings() {
     const d = await invoke('pick_folder', { start: p.querySelector(cls).value || null, title });
     if (d) p.querySelector(cls).value = d;
   };
-  p.querySelector('.browse-dcs').onclick = browse('.dcs', 'DCS-Installation wählen');
-  p.querySelector('.browse-data').onclick = browse('.data', 'Datenordner wählen');
+  p.querySelector('.browse-dcs').onclick = browse('.dcs', t('settings.pick_dcs'));
+  p.querySelector('.browse-data').onclick = browse('.data', t('settings.pick_data'));
   p.querySelector('.save').onclick = async () => {
     const err = p.querySelector('.err');
     try {
       await invoke('set_dcs_dir', { path: p.querySelector('.dcs').value });
       const data = p.querySelector('.data').value.trim();
       if (data !== s.home) {
-        err.textContent = 'Daten werden übernommen, der Viewer startet neu …';
+        err.textContent = t('settings.moving');
         await invoke('set_data_dir', { path: data === s.default ? '' : data, copy: p.querySelector('.copy').checked });
         return;
       }
     } catch (e) {
-      err.textContent = String(e);
+      err.textContent = I18n.err(e);
       return;
     }
     close();
@@ -771,8 +784,18 @@ async function openSettings() {
     const cur = sel.value;
     sel.innerHTML = maps.map((m) => `<option>${m}</option>`).join('');
     if (maps.length) { sel.value = maps.includes(cur) ? cur : maps[0]; openMap(sel.value); }
-    else $('status').textContent = NO_DCS;
+    else $('status').textContent = t('map.no_dcs');
   };
+}
+
+// language changed: redraw every text that is built in code (index.html is done by I18n.use)
+function relabel() {
+  if (!info) return;
+  renderStyles();
+  $('subbar').innerHTML = '';                          // year field and kinds are built again
+  renderLayerPanel();
+  openBatch();
+  if (infoAf && $('info').classList.contains('open')) showInfo(infoAf);
 }
 
 // ---------------------------------------------------------------- sheet menu: save the sheets of several airfields
@@ -786,13 +809,13 @@ async function openBatch() {
   const p = $('batch');
   const list = [...fields].sort((a, b) => a.name.localeCompare(b.name));
   batchSel = new Set([...batchSel].filter((n) => list.some((a) => a.name === n)));
-  p.innerHTML = `<div class="head"><b>Flugplätze · ${esc(info.name)}</b></div>
-    <div class="tools"><input class="filter" type="search" placeholder="Filter" spellcheck="false">
-      <button class="all">Alle</button><button class="none">Keine</button></div>
+  p.innerHTML = `<div class="head"><b>${t('batch.head', { map: esc(info.name) })}</b></div>
+    <div class="tools"><input class="filter" type="search" placeholder="${t('batch.filter')}" spellcheck="false">
+      <button class="all">${t('batch.all')}</button><button class="none">${t('batch.none')}</button></div>
     <div class="list">${list.map((a) => `<label data-n="${esc(a.name)}" data-kind="${a.kind}">
       <input type="checkbox" ${batchSel.has(a.name) ? 'checked' : ''}>
       <span>${esc(a.name)}</span><small>${a.code || ''}</small><i class="dot none"></i></label>`).join('')}</div>
-    <div class="grip" title="Ziehen: Vorschaubereich größer oder kleiner"></div>
+    <div class="grip" title="${t('batch.grip')}"></div>
     <div class="pending sub"></div>
     <div class="result"></div><div class="save-out sub"></div>`;
   const rows = [...p.querySelectorAll('.list label')];
@@ -820,7 +843,7 @@ async function openBatch() {
   };
   const showPending = () => {
     const n = sorted().filter((a) => status[a] !== 'ok').length;
-    pend.textContent = n ? `${n} ${n === 1 ? 'Platz wird' : 'Plätze werden'} noch erzeugt …` : '';
+    pend.textContent = n ? tn('batch.pending', n) : '';
   };
   // sheets of the ticked airfields, at once; those still to draw go first in the background run
   const showCached = async () => {
@@ -833,7 +856,7 @@ async function openBatch() {
     showPending();
     const b = $('batch-btn');
     b.disabled = !exportSel.length;
-    b.title = exportSel.length ? `${exportSel.length} Blätter von ${names.length} Flugplätzen exportieren (PNG, SVG, PDF)` : 'Flugplätze in der Liste links anhaken';
+    b.title = exportSel.length ? t('batch.export_tip', { n: exportSel.length, m: names.length }) : t('batch.hint');
   };
   const changed = () => { showPending(); clearTimeout(timer); timer = setTimeout(showCached, 150); };
   rows.forEach((r) => {

@@ -1,5 +1,7 @@
 # Bestandsaufnahme: Generator, AGENTS.md und neuer Ansatz
 
+> **Hinweis (2026-11-21):** Geschrieben, als der Viewer noch Teil des Generator-Repos war. Pfade wie `extract/`, `render/`, `build_charts.py`, `preview/` und `tools/` (Python) beziehen sich auf das Generator-Repo (`DCS_GENERATOR`); `viewer/…` ist heute die Wurzel dieses Repos.
+
 Stand 2026-11-20. Grundlage: AGENTS.md, Code (`extract/`, `render/`, `build_charts.py`, `viewer/`) und ein Profiling-Lauf.
 Nichts davon ist umgesetzt. Das Dokument dient der Entscheidung.
 

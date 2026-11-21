@@ -329,8 +329,8 @@ pub struct Picked {
 pub const KINDS: [(&str, &str, &str); 4] = [
     ("png", "PNG (*.png)", "*.png"),
     ("svg", "SVG (*.svg)", "*.svg"),
-    ("pdf_each", "PDF (*.pdf) (je Flugplatz)", "*.pdf"),
-    ("pdf_all", "PDF (*.pdf) (gesamt)", "*.pdf"),
+    ("pdf_each", "PDF (*.pdf) (per airfield)", "*.pdf"),
+    ("pdf_all", "PDF (*.pdf) (all in one)", "*.pdf"),
 ];
 
 /// file types of a single airfield (info box): one PDF type
@@ -339,7 +339,14 @@ pub const KINDS_SINGLE: [(&str, &str, &str); 3] = [("png", "PNG (*.png)", "*.png
 /// the Windows save dialog (IFileSaveDialog) with the four file types (single: three); None when cancelled.
 /// Runs on a thread of its own (COM, single-threaded apartment), modal to the viewer window.
 #[cfg(windows)]
-pub fn save_dialog(hwnd: isize, start: Option<&str>, file: &str, kind: &str, single: bool) -> Result<Option<Picked>, String> {
+pub fn save_dialog(
+    hwnd: isize,
+    start: Option<&str>,
+    file: &str,
+    kind: &str,
+    single: bool,
+    labels: &std::collections::HashMap<String, String>,
+) -> Result<Option<Picked>, String> {
     use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
@@ -350,7 +357,7 @@ pub fn save_dialog(hwnd: isize, start: Option<&str>, file: &str, kind: &str, sin
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let r = (|| -> windows::core::Result<Option<Picked>> {
             let dlg: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
-            let names: Vec<HSTRING> = kinds.iter().map(|k| HSTRING::from(k.1)).collect();
+            let names: Vec<HSTRING> = kinds.iter().map(|k| HSTRING::from(labels.get(k.0).map(String::as_str).unwrap_or(k.1))).collect();
             let specs: Vec<HSTRING> = kinds.iter().map(|k| HSTRING::from(k.2)).collect();
             let fs: Vec<COMDLG_FILTERSPEC> =
                 names.iter().zip(&specs).map(|(n, s)| COMDLG_FILTERSPEC { pszName: PCWSTR(n.as_ptr()), pszSpec: PCWSTR(s.as_ptr()) }).collect();
@@ -358,7 +365,7 @@ pub fn save_dialog(hwnd: isize, start: Option<&str>, file: &str, kind: &str, sin
             let idx = kinds.iter().position(|k| k.0 == kind).unwrap_or(0) as u32 + 1;
             dlg.SetFileTypeIndex(idx)?;
             dlg.SetDefaultExtension(&HSTRING::from(if kind.starts_with("pdf") { "pdf" } else { kind }))?;
-            dlg.SetTitle(&HSTRING::from("Speichern unter"))?;
+            dlg.SetTitle(&HSTRING::from(labels.get("title").map(String::as_str).unwrap_or("Save as")))?;
             dlg.SetFileName(&HSTRING::from(file))?;
             // the viewer shows what will be overwritten afterwards; no second question from Windows
             dlg.SetOptions(dlg.GetOptions()? & !FOS_OVERWRITEPROMPT)?;

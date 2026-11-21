@@ -519,9 +519,17 @@ fn set_map_year(name: String, year: Option<i32>) -> Result<(), String> {
 
 /// the Windows save dialog with the file types PNG, SVG, PDF per airfield, PDF in one file
 #[tauri::command]
-async fn save_dialog(window: tauri::WebviewWindow, start: Option<String>, file: String, kind: String, single: bool) -> Result<Option<sheets::Picked>, String> {
+/// labels: texts of the UI language, keyed by file type ('png', 'pdf_each' …) plus 'title'
+async fn save_dialog(
+    window: tauri::WebviewWindow,
+    start: Option<String>,
+    file: String,
+    kind: String,
+    single: bool,
+    labels: Option<std::collections::HashMap<String, String>>,
+) -> Result<Option<sheets::Picked>, String> {
     let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
-    tauri::async_runtime::spawn_blocking(move || sheets::save_dialog(hwnd, start.as_deref(), &file, &kind, single))
+    tauri::async_runtime::spawn_blocking(move || sheets::save_dialog(hwnd, start.as_deref(), &file, &kind, single, &labels.unwrap_or_default()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -663,6 +671,7 @@ fn settings() -> serde_json::Value {
         "fallback": h.fallback,
         "custom": h.custom,
         "default": home::default_dir().to_string_lossy(),
+        "lang": home::config().get("lang").cloned(),
     })
 }
 
@@ -675,7 +684,7 @@ fn set_dcs_dir(path: String, state: tauri::State<AppState>) -> Result<(), String
     } else if home::is_dcs_dir(path.trim()) {
         c["dcs"] = serde_json::json!(path.trim());
     } else {
-        return Err("Kein DCS-Ordner: Mods\\terrains fehlt".into());
+        return Err("err.no_dcs".into());
     }
     home::save_config(&c)?;
     *state.terrains.lock().unwrap() = home::terrains_dir();
@@ -683,11 +692,23 @@ fn set_dcs_dir(path: String, state: tauri::State<AppState>) -> Result<(), String
     Ok(())
 }
 
+/// language of the interface ('de', 'en' …), stored in config.json; empty: the Windows language
+#[tauri::command]
+fn set_lang(lang: String) -> Result<(), String> {
+    let mut c = home::config();
+    if lang.is_empty() {
+        c.as_object_mut().unwrap().remove("lang");
+    } else {
+        c["lang"] = serde_json::json!(lang);
+    }
+    home::save_config(&c)
+}
+
 /// folder dialog; None when cancelled
 #[tauri::command]
 async fn pick_folder(app: tauri::AppHandle, start: Option<String>, title: Option<String>) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
-    let mut d = app.dialog().file().set_title(title.unwrap_or_else(|| "Karten speichern in …".into()));
+    let mut d = app.dialog().file().set_title(title.unwrap_or_default());
     if let Some(s) = start.filter(|s| std::path::Path::new(s).is_dir()) {
         d = d.set_directory(s);
     }
@@ -794,7 +815,7 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler![list_maps, open_map, map_layers, to_ll, from_ll, towns, navaids, airfields, airfield_details, render_charts, render_batch, cached_airfields,
-            cached_sheets, pick_folder, settings, set_dcs_dir, extract_map, airfield_overlay, map_years, set_map_year, sheet_status, cached_sheets_many, save_dialog, save_plan, save_write, save_cancel, prioritize, open_saved, set_data_dir, start_args])
+            cached_sheets, pick_folder, settings, set_dcs_dir, extract_map, airfield_overlay, map_years, set_map_year, sheet_status, cached_sheets_many, save_dialog, save_plan, save_write, save_cancel, prioritize, open_saved, set_data_dir, start_args, set_lang])
         .run(tauri::generate_context!())
         .expect("error while running the DCS map viewer");
 }
