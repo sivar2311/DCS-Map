@@ -1,0 +1,77 @@
+{
+  "_mission_date_note": "default date of a new DCS mission on this map; reference date for the magnetic variation (override with build_charts.py --year)",
+  "mission_date": "2016-06-21",
+  "me_map_layers": {
+    "Road:8": "rail"
+  },
+  "_icao_note": "codes from the file names of the official DCS charts in Mods/terrains/Caucasus/Kneeboard (see Caucasus.md); keys are the display names",
+  "icao": {
+    "Batumi": "UGSB",
+    "Beslan": "URMO",
+    "Gelendzhik": "URKG",
+    "Gudauta": "UG23",
+    "Krymsk": "URKW",
+    "Mozdok": "XRMF",
+    "Novorossiysk": "URKN",
+    "Vaziani": "UG27",
+    "Anapa-Vityazevo": "URKA",
+    "Kobuleti": "UG5X",
+    "Krasnodar-Center": "URKL",
+    "Krasnodar-Pashkovsky": "URKK",
+    "Kutaisi": "UGKO",
+    "Tbilisi-Lochini": "UGTB",
+    "Maykop-Khanskaya": "URKH",
+    "Mineralnye Vody": "URMM",
+    "Nalchik": "URMN",
+    "Senaki-Kolkhi": "UGKS",
+    "Sochi-Adler": "URSS",
+    "Sukhumi-Babushara": "UGSS",
+    "Soganlug": "UG24"
+  },
+  "general_map": {
+    "kinds": {
+      "soviet": [
+        "XRMF"
+      ],
+      "military": [
+        "UG23",
+        "UG24",
+        "UG27",
+        "UG5X",
+        "UGKS",
+        "URKH",
+        "URKL",
+        "URKW"
+      ],
+      "civil": [
+        "URKA",
+        "UGSB",
+        "URMO",
+        "URKG",
+        "UGKO",
+        "URKK",
+        "URMM",
+        "URMN",
+        "URKN",
+        "URSS",
+        "UGSS",
+        "UGTB"
+      ]
+    }
+  },
+  "names": {
+    "Anapa": "Anapa-Vityazevo",
+    "KOBULETI": "Kobuleti",
+    "Krasnodar": "Krasnodar-Center",
+    "Krasnodar_P": "Krasnodar-Pashkovsky",
+    "KUTAISI": "Kutaisi",
+    "Lochini": "Tbilisi-Lochini",
+    "Maykop": "Maykop-Khanskaya",
+    "MinVody": "Mineralnye Vody",
+    "Nalchick": "Nalchik",
+    "Senaki": "Senaki-Kolkhi",
+    "Sochi": "Sochi-Adler",
+    "Sukhumi": "Sukhumi-Babushara",
+    "TbilisiMilitary": "Soganlug"
+  }
+}

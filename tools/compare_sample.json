@@ -1,0 +1,44 @@
+{
+  "_note": "sample for tools/compare_engines.py render (default; --all renders every airfield, only at the end of a port phase). Each entry covers a difficult case.",
+  "GermanyColdWar": [
+    "Hamburg",
+    "Frankfurt",
+    "Ramstein",
+    "Uetersen",
+    "H FRG 49",
+    "Adelsheim",
+    "Fulda",
+    "Heidelberg"
+  ],
+  "Caucasus": [
+    "Kutaisi",
+    "Senaki-Kolkhi",
+    "Tbilisi-Lochini"
+  ],
+  "MarianaIslands": [
+    "Antonio B. Won Pat Intl"
+  ],
+  "PersianGulf": [
+    "Dubai Intl"
+  ],
+  "Nevada": [
+    "McCarran International"
+  ],
+  "Syria": [
+    "HC01"
+  ],
+  "_cases": {
+    "Hamburg, Frankfurt, Ramstein": "large airfields, many taxiways, PAR detail sheets, hold sheet",
+    "Kutaisi, Senaki-Kolkhi": "official DCS charts as reference",
+    "Tbilisi-Lochini": "helicopter pads outside the stand types",
+    "Antonio B. Won Pat Intl": "taxiway edge looping back to its own node",
+    "Dubai Intl": "whole airfield marked as pavement, runway width from the edge lights",
+    "McCarran International": "runway known only from the hold signs",
+    "Uetersen": "grass strip",
+    "H FRG 49": "helipad on a big airfield",
+    "HC01": "helipad on its own",
+    "Adelsheim": "motorway strip",
+    "Fulda": "runway shorter than 1000 m",
+    "Heidelberg": "helicopter stands only"
+  }
+}

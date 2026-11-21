@@ -8,19 +8,95 @@ use std::sync::OnceLock;
 
 /// presets shipped inside the exe; written to presets\ when missing there (users may edit them)
 const PRESETS: [(&str, &str); 7] = [
-    ("Caucasus", include_str!("../../../presets/Caucasus.json")),
-    ("GermanyColdWar", include_str!("../../../presets/GermanyColdWar.json")),
-    ("Kola", include_str!("../../../presets/Kola.json")),
-    ("MarianaIslands", include_str!("../../../presets/MarianaIslands.json")),
-    ("Nevada", include_str!("../../../presets/Nevada.json")),
-    ("PersianGulf", include_str!("../../../presets/PersianGulf.json")),
-    ("Syria", include_str!("../../../presets/Syria.json")),
+    ("Caucasus", include_str!("../../presets/Caucasus.json")),
+    ("GermanyColdWar", include_str!("../../presets/GermanyColdWar.json")),
+    ("Kola", include_str!("../../presets/Kola.json")),
+    ("MarianaIslands", include_str!("../../presets/MarianaIslands.json")),
+    ("Nevada", include_str!("../../presets/Nevada.json")),
+    ("PersianGulf", include_str!("../../presets/PersianGulf.json")),
+    ("Syria", include_str!("../../presets/Syria.json")),
 ];
 
 pub struct Home {
     pub dir: PathBuf,
     /// true: the exe folder was not writable, the data went to %LOCALAPPDATA%
     pub fallback: bool,
+    /// true: chosen in the settings ('DCS Map Viewer.ini')
+    pub custom: bool,
+}
+
+fn exe_dir() -> PathBuf {
+    std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn local_dir() -> PathBuf {
+    std::env::var("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join("DCS Map Viewer")
+}
+
+/// where the chosen data folder is noted: next to the exe, else in %LOCALAPPDATA%
+fn ini_files() -> [PathBuf; 2] {
+    [exe_dir().join("DCS Map Viewer.ini"), local_dir().join("DCS Map Viewer.ini")]
+}
+
+fn ini_dir() -> Option<PathBuf> {
+    ini_files().iter().find_map(|f| {
+        let t = std::fs::read_to_string(f).ok()?;
+        t.lines().find_map(|l| l.strip_prefix("data=").map(|v| PathBuf::from(v.trim()))).filter(|p| !p.as_os_str().is_empty())
+    })
+}
+
+/// the data folder without a choice: next to the exe, else %LOCALAPPDATA%
+pub fn default_dir() -> PathBuf {
+    let exe = exe_dir();
+    if writable(&exe) {
+        exe
+    } else {
+        local_dir()
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)?.flatten() {
+        let (s, d) = (e.path(), to.join(e.file_name()));
+        if s.is_dir() {
+            copy_dir(&s, &d)?;
+        } else {
+            std::fs::copy(&s, &d)?;
+        }
+    }
+    Ok(())
+}
+
+/// choose the data folder (empty: back to the default); copy: take config, presets, extracted data and cache along
+pub fn set_data_dir(path: &str, copy: bool) -> Result<(), String> {
+    let target = if path.is_empty() { default_dir() } else { PathBuf::from(path) };
+    if !writable(&target) {
+        return Err(format!("{}: nicht beschreibbar", target.display()));
+    }
+    let cur = home().dir.clone();
+    if copy && target != cur {
+        for n in ["config.json", "presets", "data", "cache"] {
+            let s = cur.join(n);
+            if s.is_dir() {
+                copy_dir(&s, &target.join(n)).map_err(|e| e.to_string())?;
+            } else if s.exists() {
+                std::fs::copy(&s, target.join(n)).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    let text = if path.is_empty() { String::new() } else { format!("data={}\n", target.display()) };
+    for f in ini_files() {
+        let _ = std::fs::remove_file(&f);
+    }
+    if !text.is_empty() {
+        let [a, b] = ini_files();
+        if std::fs::write(&a, &text).is_err() {
+            std::fs::create_dir_all(b.parent().unwrap()).map_err(|e| e.to_string())?;
+            std::fs::write(&b, &text).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 fn writable(d: &Path) -> bool {
@@ -37,14 +113,15 @@ pub fn home() -> &'static Home {
     static H: OnceLock<Home> = OnceLock::new();
     H.get_or_init(|| {
         let h = if let Ok(d) = std::env::var("DCS_VIEWER_HOME") {
-            Home { dir: PathBuf::from(d), fallback: false }
+            Home { dir: PathBuf::from(d), fallback: false, custom: true }
+        } else if let Some(d) = ini_dir().filter(|d| writable(d)) {
+            Home { dir: d, fallback: false, custom: true }
         } else {
-            let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."));
+            let exe = exe_dir();
             if writable(&exe) {
-                Home { dir: exe, fallback: false }
+                Home { dir: exe, fallback: false, custom: false }
             } else {
-                let la = std::env::var("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
-                Home { dir: la.join("DCS Map Viewer"), fallback: true }
+                Home { dir: local_dir(), fallback: true, custom: false }
             }
         };
         let pd = h.dir.join("presets");
@@ -84,25 +161,45 @@ pub fn save_config(c: &Value) -> Result<(), String> {
     std::fs::write(home().dir.join("config.json"), serde_json::to_string_pretty(c).unwrap()).map_err(|e| e.to_string())
 }
 
-/// reference date of the magnetic variation: config per map, else the preset's mission_date
-pub fn map_date(map: &str) -> (Option<String>, Option<String>) {
-    let pre = preset(map).get("mission_date").and_then(|v| v.as_str()).map(String::from);
-    let own = config().get("dates").and_then(|d| d.get(map)).and_then(|v| v.as_str()).map(String::from);
-    (own.or_else(|| pre.clone()), pre)
+/// mission_date of the preset (default date of a new mission on the map)
+pub fn preset_date(map: &str) -> Option<String> {
+    preset(map).get("mission_date").and_then(|v| v.as_str()).map(String::from)
 }
 
-pub fn set_map_date(map: &str, date: Option<&str>) -> Result<(), String> {
+/// reference year of the magnetic variation: config per map, else the preset's year (else 2020); and the
+/// preset's year
+pub fn map_year(map: &str) -> (i32, Option<i32>) {
+    let pre = preset_date(map).and_then(|d| d.get(..4).and_then(|y| y.parse().ok()));
+    let c = config();
+    // 'dates' (date per map) of earlier versions counts with its year
+    let own = c.get("years").and_then(|d| d.get(map)).and_then(|v| v.as_i64()).map(|v| v as i32).or_else(|| {
+        c.get("dates").and_then(|d| d.get(map)).and_then(|v| v.as_str()).and_then(|d| d.get(..4)).and_then(|y| y.parse().ok())
+    });
+    (own.or(pre).unwrap_or(2020), pre)
+}
+
+/// own year of a map (None: back to the preset's year)
+pub fn set_map_year(map: &str, year: Option<i32>) -> Result<(), String> {
     let mut c = config();
-    if !c.get("dates").is_some_and(|d| d.is_object()) {
-        c["dates"] = json!({});
+    if !c.get("years").is_some_and(|d| d.is_object()) {
+        c["years"] = json!({});
     }
-    match date {
-        Some(d) => c["dates"][map] = json!(d),
+    if let Some(d) = c.get_mut("dates").and_then(|d| d.as_object_mut()) {
+        d.remove(map);
+    }
+    match year.filter(|y| Some(*y) != map_year(map).1) {
+        Some(y) => c["years"][map] = json!(y),
         None => {
-            c["dates"].as_object_mut().unwrap().remove(map);
+            c["years"].as_object_mut().unwrap().remove(map);
         }
     }
     save_config(&c)
+}
+
+/// decimal year for the variation: the year on the day of the preset's mission date (else 1 June)
+pub fn decimal_year(map: &str, year: i32) -> Option<f64> {
+    let md = preset_date(map).and_then(|d| d.get(5..).map(String::from)).unwrap_or_else(|| "06-01".into());
+    dcs_core::magvar::decimal_year(&format!("{year}-{md}"))
 }
 
 // ---------------------------------------------------------------- DCS installation

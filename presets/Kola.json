@@ -1,0 +1,173 @@
+{
+  "_comment": "Settings for the DCS map Kola (terrain folder Kola). Notes: presets/Kola.md",
+  "_mission_date_note": "Default date of a new mission on this map; reference date of the magnetic variation.",
+  "mission_date": "2024-05-11",
+  "exclude": [],
+  "exclude_prefix": [],
+  "_names_note": "Internal rn5 name -> name shown in the DCS Mission Editor (all checked in the Mission Editor, 2026-11-19).",
+  "names": {
+    "EFET_Enontekio": "Enontekio",
+    "EFIV_Ivalo": "Ivalo",
+    "EFKE_Kemi_Tornio": "Kemi Tornio",
+    "EFKS_Kuusamo": "Kuusamo",
+    "EFKT_Kittila": "Kittila",
+    "EFRO_Rovaniemi": "Rovaniemi",
+    "EFSO_Sodankyla": "Sodankyla",
+    "ENAN Andoya": "Andoya",
+    "ENAT_Alta": "Alta",
+    "ENBO_Bodo": "Bodo",
+    "ENDU_Bardufoss": "Bardufoss",
+    "ENEV_Evenes": "Evenes",
+    "ENKR_Kirkenes": "Kirkenes",
+    "ENNA_Lakselv": "Banak",
+    "ENTC_Tromso": "Tromso",
+    "ESNJ_Jokkmokk": "Jokkmokk",
+    "ESNQ Kiruna": "Kiruna",
+    "ESNX_Arvidsjaur": "Arvidsjaur",
+    "ESPA_Kallax": "Kallax",
+    "ESPE_Vidsel": "Vidsel",
+    "ESPG_Boden_Heli_Base": "Boden Heli Base",
+    "ESUK Kalixfors": "Kalixfors",
+    "ESUT_Hemavan": "Hemavan",
+    "RU-0059_Alakurtti": "Alakurtti",
+    "ULAK_Severomorsk1": "Severomorsk-1",
+    "ULMM_Emperor_Nicholas_II": "Murmansk International",
+    "ULPK_Kalevala": "Kalevala",
+    "UMOE_Monchegorsk": "Monchegorsk",
+    "UOLE_Olenegorsk": "Olenya",
+    "XLMF_Afrikanda": "Afrikanda",
+    "XLML_Luostari_Pechenga": "Luostari Pechenga",
+    "XLMV_Severomorsk3": "Severomorsk-3",
+    "XLMW_Kilpyavr": "Kilpyavr",
+    "XLMY_Koshka_Yavr": "Koshka Yavr",
+    "XLPU_Poduzhemye": "Poduzhemye",
+    "BAS100": "Vuojarvi"
+  },
+  "_icao_note": "ICAO codes from the internal names; XL.. and RU-0059 as in the DCS data; XFHO invented.",
+  "icao": {
+    "Enontekio": "EFET",
+    "Ivalo": "EFIV",
+    "Kuusamo": "EFKS",
+    "Kittila": "EFKT",
+    "Rovaniemi": "EFRO",
+    "Sodankyla": "EFSO",
+    "Andoya": "ENAN",
+    "Alta": "ENAT",
+    "Bodo": "ENBO",
+    "Bardufoss": "ENDU",
+    "Evenes": "ENEV",
+    "Kirkenes": "ENKR",
+    "Tromso": "ENTC",
+    "Jokkmokk": "ESNJ",
+    "Kiruna": "ESNQ",
+    "Arvidsjaur": "ESNX",
+    "Kallax": "ESPA",
+    "Vidsel": "ESPE",
+    "Boden Heli Base": "ESPG",
+    "Kalixfors": "ESUK",
+    "Hemavan": "ESUT",
+    "Hosio": "XFHO",
+    "Alakurtti": "RU-0059",
+    "Severomorsk-1": "ULAK",
+    "Murmansk International": "ULMM",
+    "Kalevala": "ULPK",
+    "Monchegorsk": "UMOE",
+    "Olenya": "UOLE",
+    "Afrikanda": "XLMF",
+    "Luostari Pechenga": "XLML",
+    "Severomorsk-3": "XLMV",
+    "Kilpyavr": "XLMW",
+    "Koshka Yavr": "XLMY",
+    "Poduzhemye": "XLPU",
+    "Kemi Tornio": "EFKE",
+    "Banak": "ENNA"
+  },
+  "highway": {
+    "Vuojarvi": "BAS100"
+  },
+  "second_names": {
+    "Banak": "Lakselv"
+  },
+  "general_map": {
+    "labels": [
+      {
+        "text": "NORWAY",
+        "lat": 67.6,
+        "lon": 15.6,
+        "kind": "country"
+      },
+      {
+        "text": "SWEDEN",
+        "lat": 67.0,
+        "lon": 18.6,
+        "kind": "country"
+      },
+      {
+        "text": "FINLAND",
+        "lat": 67.4,
+        "lon": 26.2,
+        "kind": "country"
+      },
+      {
+        "text": "RUSSIA",
+        "lat": 65.6,
+        "lon": 32.6,
+        "kind": "country"
+      },
+      {
+        "text": "BARENTS SEA",
+        "lat": 70.6,
+        "lon": 33.0,
+        "kind": "sea"
+      },
+      {
+        "text": "NORWEGIAN SEA",
+        "lat": 69.4,
+        "lon": 12.5,
+        "kind": "sea"
+      },
+      {
+        "text": "WHITE SEA",
+        "lat": 65.6,
+        "lon": 37.8,
+        "kind": "sea"
+      }
+    ],
+    "inner_borders": [],
+    "dashed_regions": [],
+    "kinds": {
+      "military": [
+        "ULAK",
+        "XL",
+        "UOLE",
+        "UMOE",
+        "ENAN",
+        "ENDU",
+        "ESPE",
+        "RU-",
+        "XF"
+      ],
+      "civil": [
+        "EFRO",
+        "EFIV",
+        "EFKT",
+        "EFKS",
+        "EFKE",
+        "EFET",
+        "ENBO",
+        "ENEV",
+        "ENTC",
+        "ENAT",
+        "ENKR",
+        "ENNA",
+        "ESNQ",
+        "ESPA",
+        "ESNX",
+        "ESNJ",
+        "ESUT",
+        "ULMM"
+      ]
+    }
+  },
+  "me_map_layers": {"Line:13": "borders"}
+}

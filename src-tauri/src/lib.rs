@@ -5,7 +5,9 @@
 
 mod extract_bg;
 mod home;
+mod overview;
 mod render;
+mod sheets;
 
 use dcs_core::{projection, rn5, sup5, surface};
 
@@ -259,10 +261,6 @@ struct AirfieldInfo {
     chart: bool,
 }
 
-fn repo_root() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
 fn read_json(p: std::path::PathBuf) -> Option<serde_json::Value> {
     serde_json::from_slice(&std::fs::read(p).ok()?).ok()
 }
@@ -396,84 +394,14 @@ struct RenderResult {
     log: String,
 }
 
-/// cache variant: 'single' (unnumbered single sheets) or 'set' (numbered, batch)
-fn variant_dir(name: &str, numbered: bool) -> std::path::PathBuf {
-    let c = home::cache_dir(name);
-    if numbered {
-        c.join("set")
-    } else {
-        c
-    }
-}
-
-/// sheets per airfield in a cache variant (its fingerprints.json)
-fn cached_sheets_map(name: &str, numbered: bool) -> serde_json::Map<String, serde_json::Value> {
-    read_json(variant_dir(name, numbered).join("reports").join("fingerprints.json"))
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
-}
-
-/// Run the chart generator (build_charts.py --preview) for some airfields into the cache preview/<Map>/<variant>:
-/// kneeboards/ and reports/<Map> stay untouched; unchanged airfields come from the cache (fingerprints).
-/// Airfields without data are extracted first. Every progress line is sent as event 'chart-progress'.
-/// chart generator stages (docs/rust-port-plan.md): extraction, selection, GND, PAR
-pub const STAGES: [&str; 4] = ["extract", "select", "gnd", "par"];
-/// stages the Rust generator covers so far (checked against the Python reference with tools/compare_engines.py)
-pub const RUST_STAGES: [&str; 4] = ["extract", "select", "gnd", "par"];
-
-/// engine choice: environment variable DCS_CHARTS_ENGINE = auto (default) | python | rust
-fn engine_mode() -> String {
-    std::env::var("DCS_CHARTS_ENGINE").map(|v| v.to_lowercase()).unwrap_or_else(|_| "auto".into())
-}
-
-#[derive(Serialize)]
-struct EngineInfo {
-    mode: String,
-    /// engine per stage after the choice ('python' or 'rust')
-    stages: Vec<(String, String)>,
-    ok: bool,
-    message: String,
-}
-
-fn engine_info() -> EngineInfo {
-    let mode = engine_mode();
-    let stages: Vec<(String, String)> = STAGES
-        .iter()
-        .map(|st| {
-            let rust = RUST_STAGES.contains(st) && mode != "python";
-            (st.to_string(), if rust { "rust" } else { "python" }.to_string())
-        })
-        .collect();
-    let missing: Vec<&str> = STAGES.iter().copied().filter(|st| !RUST_STAGES.contains(st)).collect();
-    let (ok, message) = match mode.as_str() {
-        "auto" | "python" => (true, String::new()),
-        "rust" if missing.is_empty() => (true, String::new()),
-        "rust" => (false, format!("DCS_CHARTS_ENGINE=rust: the Rust generator lacks the stages {} (use auto or python)", missing.join(", "))),
-        other => (false, format!("DCS_CHARTS_ENGINE={other}: unknown (auto, python, rust)")),
-    };
-    EngineInfo { mode, stages, ok, message }
-}
-
-/// generator engine per stage (shown in the viewer)
-#[tauri::command]
-fn engine() -> EngineInfo {
-    engine_info()
-}
-
-fn run_charts(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, airfields: &[String], numbered: bool) -> Result<RenderResult, String> {
-    use std::io::BufRead;
+/// Draw the sheets of some airfields into the cache: airfields without data are extracted first (Rust,
+/// dcs-charts); unchanged airfields come from the cache (fingerprints). Progress goes out as event 'chart-progress'.
+fn run_charts(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, airfields: &[String]) -> Result<RenderResult, String> {
     use tauri::Emitter;
-    let eng = engine_info();
-    if !eng.ok {
-        return Err(eng.message);
-    }
-    let root = repo_root();
     let ddir = home::data_dir(name);
     let datafile = |a: &String| ddir.join(format!("{}.json", a.replace(' ', "_")));
-    let mut missing = airfields.iter().any(|a| !datafile(a).exists());
-    // extraction in Rust (dcs-charts, phase 2) for airfields without data
-    if missing && eng.stages.iter().any(|(st, e)| st == "extract" && e == "rust") {
-        let todo: Vec<&String> = airfields.iter().filter(|a| !datafile(a).exists()).collect();
+    let todo: Vec<&String> = airfields.iter().filter(|a| !datafile(a).exists()).collect();
+    if !todo.is_empty() {
         let m = dcs_charts::extract::MapCtx::open(terrain, &home::home().dir)?;
         let t0 = std::time::Instant::now();
         std::fs::create_dir_all(&ddir).map_err(|e| e.to_string())?;
@@ -487,79 +415,19 @@ fn run_charts(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, air
             std::fs::write(&f, serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
             extract_bg::overlay_update(name, vec![(disp.clone(), extract_bg::overlay_entry(&data, &m.proj))]);
         }
-        missing = airfields.iter().any(|a| !datafile(a).exists());
     }
-    if eng.stages.iter().all(|(_, e)| e == "rust") {
-        return draw_rust(app, terrain, name, airfields, numbered);
-    }
-    let mut cmd = std::process::Command::new("python");
-    cmd.current_dir(&root)
-        .args(["-u", "build_charts.py", "--terrain"])
-        .arg(terrain)
-        .args(["--types", "gnd", "park", "--preview", "--out"])
-        .arg(variant_dir(name, numbered));
-    if !numbered {
-        cmd.arg("--unnumbered");
-    }
-    if !missing {
-        cmd.arg("--skip-extract");
-    }
-    cmd.arg("--airfield").args(airfields);
-    cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let mut child = cmd.spawn().map_err(|e| format!("python: {e}"))?;
-    let stderr = child.stderr.take().unwrap();
-    let err_thread = std::thread::spawn(move || {
-        std::io::BufReader::new(stderr).lines().map_while(Result::ok).collect::<Vec<String>>()
-    });
-    let mut log: Vec<String> = Vec::new();
-    for line in std::io::BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
-        if line.starts_with("render ") || line.starts_with("extract ") {
-            let _ = app.emit("chart-progress", &line);
-        } else if !line.trim().is_empty() {
-            log.push(line);
-        }
-    }
-    let status = child.wait().map_err(|e| e.to_string())?;
-    log.extend(err_thread.join().unwrap_or_default());
-    let log = log[log.len().saturating_sub(15)..].join("\n");
-    let fps = cached_sheets_map(name, numbered);
-    let sheets: Vec<String> = airfields
-        .iter()
-        .filter_map(|a| fps.get(a).and_then(|r| r.get("sheets")).and_then(|s| serde_json::from_value::<Vec<String>>(s.clone()).ok()))
-        .flatten()
-        .collect();
-    Ok(RenderResult { ok: status.success() && !sheets.is_empty(), sheets, log })
+    draw_rust(app, terrain, name, airfields)
 }
 
-/// drawing in Rust (dcs-charts phases 4 and 5): all sheets of the airfields into the cache variant, unchanged
-/// airfields come from the cache (fingerprints)
-fn draw_rust(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, airfields: &[String], numbered: bool) -> Result<RenderResult, String> {
+/// all sheets of the airfields for the map's current year into cache\<Map>\<year>\; unchanged airfields come
+/// from the cache (fingerprints)
+fn draw_rust(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, airfields: &[String]) -> Result<RenderResult, String> {
     use tauri::Emitter;
-    let preset = home::preset(name);
-    let charted: Vec<String> = vec![];
-    let year = home::map_date(name).0.as_deref().and_then(dcs_core::magvar::decimal_year);
-    let models = dcs_core::magvar::cof_path(terrain).and_then(|p| dcs_core::magvar::load(&p));
-    let datadir = home::data_dir(name);
-    let out = variant_dir(name, numbered);
-    let job = dcs_charts::output::Job {
-        map: name,
-        preset: &preset,
-        charted: &charted,
-        datadir: &datadir,
-        out: &out,
-        numbered,
-        year,
-        models: models.as_deref(),
-        force: false,
-    };
+    let own = sheets::Own::new(name, terrain);
+    let job = own.job();
     let opt = dcs_charts::output::options();
-    let mut fps = dcs_charts::output::read_fps(&out);
-    let (mut sheets, mut log) = (Vec::new(), Vec::new());
+    let mut fps = own.fps();
+    let (mut out, mut log) = (Vec::new(), Vec::new());
     let t0 = std::time::Instant::now();
     for (k, a) in airfields.iter().enumerate() {
         let pct = 100 * k / airfields.len().max(1);
@@ -567,20 +435,19 @@ fn draw_rust(app: &tauri::AppHandle, terrain: &std::path::Path, name: &str, airf
         let el = t0.elapsed().as_secs();
         let _ = app.emit("chart-progress", format!("render  [{bar:<20}] {}/{}  {pct:3} %  {:02}:{:02} elapsed  {a}", k + 1, airfields.len(), el / 60, el % 60));
         match dcs_charts::output::render_airfield(&job, a, &opt, &mut fps) {
-            Ok(s) => sheets.extend(s),
+            Ok(s) => out.extend(s),
             Err(e) => log.push(format!("{a}: {e}")),
         }
     }
-    dcs_charts::output::write_fps(&out, &fps)?;
-    Ok(RenderResult { ok: !sheets.is_empty(), sheets, log: log.join("
-") })
+    dcs_charts::output::write_fps(&own.out, &fps)?;
+    Ok(RenderResult { ok: !out.is_empty(), sheets: out, log: log.join("\n") })
 }
 
 /// single airfield, unnumbered (info box)
 #[tauri::command]
 async fn render_charts(app: tauri::AppHandle, name: String, airfield: String, state: tauri::State<'_, AppState>) -> Result<RenderResult, String> {
     let md = load(&state, &name)?;
-    tauri::async_runtime::spawn_blocking(move || run_charts(&app, &md.dir, &name, &[airfield], false))
+    tauri::async_runtime::spawn_blocking(move || run_charts(&app, &md.dir, &name, &[airfield]))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -589,29 +456,170 @@ async fn render_charts(app: tauri::AppHandle, name: String, airfield: String, st
 #[tauri::command]
 async fn render_batch(app: tauri::AppHandle, name: String, airfields: Vec<String>, state: tauri::State<'_, AppState>) -> Result<RenderResult, String> {
     let md = load(&state, &name)?;
-    tauri::async_runtime::spawn_blocking(move || run_charts(&app, &md.dir, &name, &airfields, false))
+    tauri::async_runtime::spawn_blocking(move || run_charts(&app, &md.dir, &name, &airfields))
         .await
         .map_err(|e| e.to_string())?
 }
 
-/// airfields with sheets in a cache variant (they may be outdated: the generator checks that when run)
+/// airfields with sheets in the cache of the map's current year
 #[tauri::command]
-fn cached_airfields(name: String, numbered: bool) -> Vec<String> {
-    cached_sheets_map(&name, numbered).keys().cloned().collect()
+fn cached_airfields(name: String, state: tauri::State<AppState>) -> Result<Vec<String>, String> {
+    let md = load(&state, &name)?;
+    let own = sheets::Own::new(&name, &md.dir);
+    let fps = own.fps();
+    let job = own.job();
+    Ok(fps.keys().filter(|a| !dcs_charts::output::cached(&job, a, &fps).is_empty()).cloned().collect())
 }
 
-/// cached sheets of one airfield whose PNG exists (shown in the info box without a new run)
+/// cached sheets of one airfield for the map's current year (shown without a new run)
 #[tauri::command]
-fn cached_sheets(name: String, numbered: bool, airfield: String) -> Vec<String> {
-    let png = variant_dir(&name, numbered).join("png");
-    cached_sheets_map(&name, numbered)
-        .get(&airfield)
-        .and_then(|r| r.get("sheets"))
-        .and_then(|s| serde_json::from_value::<Vec<String>>(s.clone()).ok())
-        .unwrap_or_default()
+fn cached_sheets(name: String, airfield: String, state: tauri::State<AppState>) -> Result<Vec<String>, String> {
+    let md = load(&state, &name)?;
+    Ok(sheets::cached_sheets(&sheets::Own::new(&name, &md.dir), &airfield))
+}
+
+/// cached sheets of several airfields for the map's current year: {airfield: [sheet, ...]} (only those with sheets)
+#[tauri::command]
+fn cached_sheets_many(name: String, airfields: Vec<String>, state: tauri::State<AppState>) -> Result<serde_json::Value, String> {
+    let md = load(&state, &name)?;
+    let own = sheets::Own::new(&name, &md.dir);
+    let (job, fps) = (own.job(), own.fps());
+    Ok(serde_json::Value::Object(
+        airfields
+            .iter()
+            .filter_map(|a| {
+                let s = dcs_charts::output::cached(&job, a, &fps);
+                (!s.is_empty()).then(|| (a.clone(), serde_json::json!(s)))
+            })
+            .collect(),
+    ))
+}
+
+/// state of the airfields' sheets for the map's current year: {airfield: ok | stale | missing | nodata}
+#[tauri::command]
+fn sheet_status(name: String, airfields: Vec<String>, state: tauri::State<AppState>) -> Result<serde_json::Value, String> {
+    let md = load(&state, &name)?;
+    Ok(serde_json::Value::Object(sheets::status(&sheets::Own::new(&name, &md.dir), &airfields)))
+}
+
+/// reference year of the map {year, preset} and the years in its cache with their state for a set of airfields
+#[tauri::command]
+fn map_years(name: String, airfields: Vec<String>, state: tauri::State<AppState>) -> Result<serde_json::Value, String> {
+    let md = load(&state, &name)?;
+    let (year, preset) = home::map_year(&name);
+    let _ = (&md, &airfields);
+    Ok(serde_json::json!({"year": year, "preset": preset}))
+}
+
+/// own reference year of a map (None: the preset's year)
+#[tauri::command]
+fn set_map_year(name: String, year: Option<i32>) -> Result<(), String> {
+    home::set_map_year(&name, year)
+}
+
+/// the Windows save dialog with the file types PNG, SVG, PDF per airfield, PDF in one file
+#[tauri::command]
+async fn save_dialog(window: tauri::WebviewWindow, start: Option<String>, file: String, kind: String, single: bool) -> Result<Option<sheets::Picked>, String> {
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    tauri::async_runtime::spawn_blocking(move || sheets::save_dialog(hwnd, start.as_deref(), &file, &kind, single))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
+struct PlanItem {
+    file: String,
+    exists: bool,
+}
+
+/// the files a save would write (with those that exist already); names with the map's current year
+#[tauri::command]
+fn save_plan(name: String, sheets: Vec<String>, path: String, kind: String) -> Result<Vec<PlanItem>, String> {
+    Ok(sheets::save_plan(&sheets, std::path::Path::new(&path), &kind, home::map_year(&name).0, Some(&name))?
         .into_iter()
-        .filter(|s| png.join(format!("{s}.png")).exists())
-        .collect()
+        .map(|(p, _)| PlanItem { exists: p.exists(), file: p.to_string_lossy().to_string() })
+        .collect())
+}
+
+#[derive(Serialize)]
+struct Saved {
+    files: Vec<String>,
+    cancelled: bool,
+}
+
+/// write the sheets with the variation of the map's current year: PNG, SVG or vector PDF (with bookmarks);
+/// progress per page as event 'save-progress' {done, total, file}; save_cancel stops it
+#[tauri::command]
+async fn save_write(app: tauri::AppHandle, name: String, sheets: Vec<String>, path: String, kind: String, state: tauri::State<'_, AppState>) -> Result<Saved, String> {
+    use tauri::Emitter;
+    let md = load(&state, &name)?;
+    let list = airfields(name.clone(), state.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let year = home::map_year(&name).0;
+        let plan = sheets::save_plan(&sheets, std::path::Path::new(&path), &kind, year, Some(&name))?;
+        // overview page of 'PDF (gesamt)': the airfields in the chart style with their pages
+        let ov = |items: &[(String, usize)]| -> Result<(String, Vec<overview::Link>), String> {
+            let its: Vec<overview::Item> = items
+                .iter()
+                .filter_map(|(n, p)| {
+                    let a = list.iter().find(|a| &a.name == n)?;
+                    Some(overview::Item { name: a.name.clone(), code: a.code.clone(), kind: a.kind.clone(), x: a.x, z: a.z, page: *p })
+                })
+                .collect();
+            overview::overview_svg(&md, &name, year, &its)
+        };
+        let (files, cancelled) = sheets::save_write(&name, &md.dir, &plan, &kind, year, Some(&ov), &mut |done, total, file| {
+            let _ = app.emit("save-progress", serde_json::json!({"done": done, "total": total, "file": file}));
+        })?;
+        Ok(Saved { files, cancelled })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// after saving: a single PDF opens in the PDF reader, otherwise the Explorer shows the folder with the first file
+#[tauri::command]
+fn open_saved(files: Vec<String>) {
+    let Some(first) = files.first() else { return };
+    let mut cmd = std::process::Command::new("explorer");
+    if files.len() == 1 && first.to_lowercase().ends_with(".pdf") {
+        cmd.arg(first);
+    } else {
+        // explorer expects '/select,"<path>"' as one raw argument; quoting the whole argument (what Command::arg
+        // does for paths with spaces) makes it open its default folder instead
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.raw_arg(format!("/select,\"{first}\""));
+        }
+        #[cfg(not(windows))]
+        cmd.arg(first);
+    }
+    let _ = cmd.spawn();
+}
+
+/// set the data folder (empty: the default next to the exe); copy: take the current data along. The viewer
+/// restarts with it.
+#[tauri::command]
+fn set_data_dir(app: tauri::AppHandle, path: String, copy: bool) -> Result<(), String> {
+    home::set_data_dir(path.trim(), copy)?;
+    app.restart();
+}
+
+/// stop a running save before its next page
+#[tauri::command]
+fn save_cancel() {
+    sheets::CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// draw these airfields next in the background run (shown in the info box or ticked in the sheet menu)
+#[tauri::command]
+fn prioritize(airfields: Vec<String>) {
+    let mut p = sheets::PRIO.lock().unwrap();
+    for a in airfields.into_iter().rev() {
+        p.retain(|x| *x != a);
+        p.insert(0, a);
+    }
 }
 
 /// start the background extraction of a map (no-op while one runs for it); progress: event 'extract-progress'
@@ -622,11 +630,18 @@ fn extract_map(app: tauri::AppHandle, name: String, state: tauri::State<AppState
         return;
     }
     let terrain = state.terrains.lock().unwrap().join(&name);
+    let md = load(&state, &name).ok();
     std::thread::spawn(move || {
         if let Err(e) = extract_bg::run(&app, &terrain, &name) {
             use tauri::Emitter;
             let _ = app.emit("extract-progress", serde_json::json!({"map": name, "error": e, "done": true}));
         }
+        // overview background of 'PDF (gesamt)': once per map and DCS update (stamp of the terrain files)
+        if let Some(md) = md {
+            let _ = overview::ensure_background(&md, &name, &extract_bg::stamp(&terrain, &name));
+        }
+        // then every sheet of the map that is missing or outdated: no 'generate' step for the user
+        sheets::draw_all(&app, &name, &terrain);
         ex.lock().unwrap().remove(&name);
     });
 }
@@ -646,6 +661,8 @@ fn settings() -> serde_json::Value {
         "configured": home::config().get("dcs").cloned(),
         "home": h.dir.to_string_lossy(),
         "fallback": h.fallback,
+        "custom": h.custom,
+        "default": home::default_dir().to_string_lossy(),
     })
 }
 
@@ -658,26 +675,12 @@ fn set_dcs_dir(path: String, state: tauri::State<AppState>) -> Result<(), String
     } else if home::is_dcs_dir(path.trim()) {
         c["dcs"] = serde_json::json!(path.trim());
     } else {
-        return Err("Kein DCS-Ordner: Mods\terrains fehlt".into());
+        return Err("Kein DCS-Ordner: Mods\\terrains fehlt".into());
     }
     home::save_config(&c)?;
     *state.terrains.lock().unwrap() = home::terrains_dir();
     state.maps.lock().unwrap().clear();
     Ok(())
-}
-
-/// reference date of the magnetic variation of a map: {date, preset}
-#[tauri::command]
-fn map_date(name: String) -> serde_json::Value {
-    let (d, p) = home::map_date(&name);
-    serde_json::json!({"date": d, "preset": p})
-}
-
-/// own date of a map (None: back to the preset date)
-#[tauri::command]
-fn set_map_date(name: String, date: Option<String>) -> Result<(), String> {
-    let pre = home::map_date(&name).1;
-    home::set_map_date(&name, date.as_deref().filter(|d| Some(d.to_string()) != pre))
 }
 
 /// folder dialog; None when cancelled
@@ -691,41 +694,7 @@ async fn pick_folder(app: tauri::AppHandle, start: Option<String>, title: Option
     d.blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().to_string())
 }
 
-#[derive(Serialize)]
-struct SaveResult {
-    saved: Vec<String>,
-    /// files that already exist (nothing is written unless overwrite is set)
-    exists: Vec<String>,
-}
-
-/// copy preview sheets (preview/<Map>/png, and svg if wanted) into a folder of the user's choice
-#[tauri::command]
-fn save_charts(name: String, numbered: bool, sheets: Vec<String>, dir: String, svg: bool, overwrite: bool) -> Result<SaveResult, String> {
-    let src = variant_dir(&name, numbered);
-    let dst = std::path::PathBuf::from(&dir);
-    let mut files = Vec::new();
-    for s in &sheets {
-        if s.contains("..") || s.contains('/') || s.contains('\\') {
-            return Err(format!("invalid sheet name {s}"));
-        }
-        files.push((src.join("png").join(format!("{s}.png")), dst.join(format!("{s}.png"))));
-        if svg {
-            files.push((src.join("svg").join(format!("{s}.svg")), dst.join(format!("{s}.svg"))));
-        }
-    }
-    let exists: Vec<String> = files.iter().filter(|(_, d)| d.exists()).map(|(_, d)| d.file_name().unwrap().to_string_lossy().to_string()).collect();
-    if !exists.is_empty() && !overwrite {
-        return Ok(SaveResult { saved: vec![], exists });
-    }
-    let mut saved = Vec::new();
-    for (s, d) in files {
-        std::fs::copy(&s, &d).map_err(|e| format!("{}: {e}", d.display()))?;
-        saved.push(d.file_name().unwrap().to_string_lossy().to_string());
-    }
-    Ok(SaveResult { saved, exists })
-}
-
-/// cached sheet preview/<Map>/<variant>/png/<sheet>.png (path: __preview/<Map>/<variant>/<sheet>.png)
+/// cached sheet cache\\<Map>\\<year>\\png\\<sheet>.png (path: __preview/<Map>/<year>/<sheet>.png)
 fn preview_response(path: &str) -> tauri::http::Response<Vec<u8>> {
     // percent-decode (sheet names contain spaces)
     let raw = path.as_bytes();
@@ -745,12 +714,21 @@ fn preview_response(path: &str) -> tauri::http::Response<Vec<u8>> {
     let path = String::from_utf8_lossy(&dec).to_string();
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let ok = parts.len() == 4
-        && (parts[2] == "set" || parts[2] == "single")
+        && parts[2].parse::<i32>().is_ok()
         && parts.iter().all(|p| !p.is_empty() && !p.contains("..") && !p.contains('\\'));
-    let file = ok.then(|| variant_dir(parts[1], parts[2] == "set").join("png").join(parts[3]));
-    match file.and_then(|f| std::fs::read(f).ok()) {
+    // '<sheet>.thumb.png': thumbnail (made when missing); '<sheet>.svg': the sheet
+    let year: i32 = parts.get(2).and_then(|p| p.parse().ok()).unwrap_or(0);
+    let (body, ctype) = if !ok {
+        (None, "image/svg+xml")
+    } else if let Some(stem) = parts[3].strip_suffix(".thumb.png") {
+        (sheets::thumb_file(parts[1], stem), "image/png")
+    } else {
+        let stem = parts[3].trim_end_matches(".svg").trim_end_matches(".png");
+        (sheets::sheet_svg(parts[1], &home::terrains_dir().join(parts[1]), stem, year).map(String::into_bytes), "image/svg+xml")
+    };
+    match body {
         Some(b) => tauri::http::Response::builder()
-            .header("Content-Type", "image/png")
+            .header("Content-Type", ctype)
             .header("Access-Control-Allow-Origin", "*")
             .header("Cache-Control", "no-store")
             .body(b)
@@ -816,7 +794,7 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler![list_maps, open_map, map_layers, to_ll, from_ll, towns, navaids, airfields, airfield_details, render_charts, render_batch, cached_airfields,
-            cached_sheets, engine, pick_folder, settings, set_dcs_dir, extract_map, airfield_overlay, map_date, set_map_date, save_charts, start_args])
+            cached_sheets, pick_folder, settings, set_dcs_dir, extract_map, airfield_overlay, map_years, set_map_year, sheet_status, cached_sheets_many, save_dialog, save_plan, save_write, save_cancel, prioritize, open_saved, set_data_dir, start_args])
         .run(tauri::generate_context!())
         .expect("error while running the DCS map viewer");
 }

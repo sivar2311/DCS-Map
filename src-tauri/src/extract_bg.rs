@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 
 /// extraction code: part of the stamp
 const CODE: [&str; 4] = [
-    include_str!("../../../dcs-charts/src/extract.rs"),
-    include_str!("../../../dcs-charts/src/runway.rs"),
-    include_str!("../../../dcs-charts/src/signs.rs"),
+    include_str!("../../crates/dcs-charts/src/extract.rs"),
+    include_str!("../../crates/dcs-charts/src/runway.rs"),
+    include_str!("../../crates/dcs-charts/src/signs.rs"),
     include_str!("extract_bg.rs"),
 ];
 

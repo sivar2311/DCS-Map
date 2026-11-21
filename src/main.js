@@ -68,18 +68,34 @@ const kindOk = (a) => kindsOn.has(a.kind);
 function renderLayerPanel() {
   const row = ([k, n], ok) => `<label class="${ok ? '' : 'na'}"><input type="checkbox" data-k="${k}" ${enabled.has(k) ? 'checked' : ''} ${ok ? '' : 'disabled'}> ${n}</label>`;
   $('layers').innerHTML = '<h4>Ebenen (ME-Karte)</h4>' + OVERLAYS.map((o) => row(o, available.includes(o[0]))).join('')
-    + '<h4>Beschriftung</h4>' + LABELS.map((o) => row(o, true)).join('')
-    + '<h4>Flugplatztypen</h4>' + KINDS.map(([k, n]) => {
-      const c = fields.filter((a) => a.kind === k).length;
-      return `<label class="${c ? '' : 'na'}"><input type="checkbox" data-kind="${k}" ${kindsOn.has(k) ? 'checked' : ''} ${c ? '' : 'disabled'}> ${n} <small>${c}</small></label>`;
-    }).join('');
+    + '<h4>Beschriftung</h4>' + LABELS.map((o) => row(o, true)).join('');
   $('layers').querySelectorAll('input[data-k]').forEach((cb) => {
     cb.onchange = () => { cb.checked ? enabled.add(cb.dataset.k) : enabled.delete(cb.dataset.k); applyLayers(); };
   });
-  $('layers').querySelectorAll('input[data-kind]').forEach((cb) => {
+  renderSubbar();
+}
+
+// second header row: year of the magnetic variation (for shown and exported sheets) and the airfield types
+// (they filter the whole map: symbols, airfield layer, search, export list). hooks.year / hooks.kinds: callbacks
+// of the open info box and export window
+const hooks = { year: {}, kinds: {} };
+const runHooks = (h) => Object.values(h).forEach((f) => f && f());
+function renderSubbar() {
+  const bar = $('subbar');
+  if (!info) { bar.innerHTML = ''; return; }
+  if (!bar.querySelector('.ypick')) {
+    bar.innerHTML = yearField() + '<div class="kinds"></div>';
+    bindYear(bar, () => runHooks(hooks.year));
+  }
+  const k = bar.querySelector('.kinds');
+  k.innerHTML = KINDS.map(([kk, n]) => {
+    const c = fields.filter((a) => a.kind === kk).length;
+    return `<label class="${c ? '' : 'na'}"><input type="checkbox" data-kind="${kk}" ${kindsOn.has(kk) ? 'checked' : ''} ${c ? '' : 'disabled'}> ${n} <small>${c}</small></label>`;
+  }).join('');
+  k.querySelectorAll('input[data-kind]').forEach((cb) => {
     cb.onchange = () => {
       cb.checked ? kindsOn.add(cb.dataset.kind) : kindsOn.delete(cb.dataset.kind);
-      store.set('kinds', [...kindsOn]); updateLabels();
+      store.set('kinds', [...kindsOn]); updateLabels(); runHooks(hooks.kinds);
     };
   });
 }
@@ -217,6 +233,7 @@ window.__TAURI__.event.listen('extract-progress', async (e) => {
       fields = await invoke('airfields', { name: info.name });
       for (const k in details) delete details[k];
       renderLayerPanel();
+      openBatch();                                   // the airfield list with the new names and kinds
     }
     loadOverlay(info.name);
     return;
@@ -231,13 +248,27 @@ window.__TAURI__.event.listen('extract-progress', async (e) => {
   if (p.n - xLast >= 20) { xLast = p.n; loadOverlay(info.name); }
 });
 
+// background drawing of every sheet (after the extraction, once per map and update): same progress bar
+window.__TAURI__.event.listen('draw-progress', (e) => {
+  const p = e.payload;
+  if (!info || p.map !== info.name) return;
+  const bar = $('xbar');
+  if (p.done) { bar.classList.remove('open'); return; }
+  bar.classList.add('open');
+  const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  bar.querySelector('.t').textContent = `Kartenblätter werden erzeugt: ${p.n} / ${p.total} · ${p.what}${p.left != null ? ` · noch ca. ${mmss(p.left)}` : ''}`;
+  bar.querySelector('.pbar div').style.width = `${p.total ? 100 * p.n / p.total : 0}%`;
+  bar.querySelector('.sub').textContent = 'Das geschieht nur einmal pro Karte (und nach einem Update). Die Karte ist währenddessen benutzbar.';
+});
+
 // view: start view from the command line {center: [x, z] | ll: [lat, lon], zoom}
 async function openMap(name, view = null) {
   $('status').textContent = `${name} wird geladen …`;
   info = await invoke('open_map', { name });
   $('status').textContent = '';
   store.set('map', name);
-  $('batch').classList.remove('open'); $('batch-btn').classList.remove('active'); batchSel = new Set();
+  batchSel = new Set();
+  $('subbar').innerHTML = ''; hooks.year = {}; hooks.kinds = {};
   if (map) map.remove();
   for (const k in overlayLayers) delete overlayLayers[k];
   for (const k in labelLayers) delete labelLayers[k];
@@ -267,6 +298,7 @@ async function openMap(name, view = null) {
   afVec = null; afCanvas = null; overlay = {}; xLast = 0;
   renderLayerPanel();
   updateLabels();
+  openBatch();
   loadOverlay(name);
   invoke('extract_map', { name });
   available = await invoke('map_layers', { name });   // reads the ME vector map (first time: a few seconds)
@@ -328,7 +360,7 @@ async function init() {
   $('style-select').onchange = (e) => setStyle(e.target.value);
   $('layers-btn').onclick = () => { $('layers').classList.toggle('open'); $('layers-btn').classList.toggle('active'); };
   $('measure').onclick = toggleMeasure;
-  $('batch-btn').onclick = () => { if (info) openBatch(); };
+  $('batch-btn').onclick = () => { if (info && exportSel.length) saveCharts(exportSel, $('batch')); };
   document.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     if (e.key === 'm' || e.key === 'M') toggleMeasure();
@@ -383,26 +415,6 @@ async function showHover(a, ev) {
   el.style.left = `${x + r.left}px`; el.style.top = `${y + r.top}px`;
 }
 function hideHover() { hoverOn = null; $('hover').classList.remove('open'); }
-
-async function showInfo(a) {
-  hideHover();
-  const d = await loadDetails(a);
-  let h = `<button class="close" title="Schließen">×</button>` + infoHead(a, d);
-  h += `<div class="render">${dateField()}<button class="gen" title="schreibt nach preview/${info.name}/single">Karten erzeugen</button>
-    <div class="gen-out"></div></div>`;
-  $('info').innerHTML = h;
-  $('info').classList.add('open');
-  $('info').querySelector('.close').onclick = () => $('info').classList.remove('open');
-  bindDate($('info'));
-  const gen = $('info').querySelector('.gen');
-  if (gen) gen.onclick = () => renderCharts(a, gen, $('info').querySelector('.gen-out'));
-  // sheets already in the cache: show them at once (the button renders them again if anything changed)
-  const cached = await invoke('cached_sheets', { name: info.name, numbered: false, airfield: a.name });
-  if (cached.length && $('info').querySelector('.gen') === gen) {
-    gen.textContent = 'Karten neu erzeugen';
-    showSheets($('info').querySelector('.gen-out'), 'single', cached, '');
-  }
-}
 
 // search: airfields (name, code, second name, internal name) and place names, accents ignored
 const norm = (s) => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -476,67 +488,68 @@ function initSearch() {
 }
 initSearch();
 
-// ---------------------------------------------------------------- chart preview (generator into the cache preview/<Map>/<variant>)
-// variants: 'single' = one airfield from the info box, unnumbered; 'set' = batch from the sheet menu, numbered
+// ---------------------------------------------------------------- chart sheets: cache per year (cache\<Map>\<year>\svg)
+// names '<name>[_<code>]_<year>_<GND|PAR>_P<n>'; the cache holds SVG only, PNG / PDF are made when saving
 const PREVIEW_BASE = `${TILE_BASE}/__preview`;
-const sheetUrl = (variant, s, stamp) => `${PREVIEW_BASE}/${encodeURIComponent(info.name)}/${variant}/${encodeURIComponent(s)}.png?t=${stamp}`;
+const thumbUrl = (year, s, stamp) => `${PREVIEW_BASE}/${encodeURIComponent(info.name)}/${year}/${encodeURIComponent(s)}.thumb.png?t=${stamp}`;
+const sheetUrl = (year, s, stamp) => `${PREVIEW_BASE}/${encodeURIComponent(info.name)}/${year}/${encodeURIComponent(s)}.svg?t=${stamp}`;
 const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const afKey = (s) => s.replace(/_(GND|PAR)_P\d+$/, '');
+// saved file name: year and page before the kind ('Celle_ETHC_GND_P1' -> 'Celle_ETHC_1999_P1_GND'), so that a
+// folder lists the sheets of an airfield in page order
+const exportName = (s, y) => s.replace(/_(GND|PAR)_P(\d+)$/, `_${y}_P$2_$1`);
+let curYear = null;                                  // year of the variation set into shown and saved sheets
 
-// progress lines of the generator ('render  [###   ] 3/10  20 %  00:05 elapsed, ~00:20 left  Hamburg')
+// progress lines of the generator ('render  [###   ] 3/10  20 %  00:05 elapsed  Hamburg')
 let progressSink = null;
 window.__TAURI__.event.listen('chart-progress', (e) => {
   const m = /^(\w+)\s+\[[# ]*\]\s+(\d+)\/(\d+)\s+(\d+) %.*(?:left|elapsed|total)\s{2,}(.*)$/.exec(e.payload);
   if (progressSink && m) progressSink({ phase: m[1], n: +m[2], total: +m[3], pct: +m[4], what: m[5] });
 });
 
-// thumbnails, preview and 'save as' below a finished run
-function showSheets(out, variant, sheets, note) {
-  const stamp = Date.now();
-  out.innerHTML = (note ? `<div class="sub">${note}</div>` : '') + '<div class="thumbs">'
-    + sheets.map((s, i) => `<img src="${sheetUrl(variant, s, stamp)}" title="${s}" data-i="${i}" loading="lazy">`).join('') + '</div>'
-    + `<div class="save"><button class="save-btn">Speichern unter …</button>
-       <label><input type="checkbox" class="save-svg"> mit SVG</label><div class="save-out sub"></div></div>`;
-  out.querySelectorAll('.thumbs img').forEach((img) => { img.onclick = () => openSheets(variant, sheets, +img.dataset.i, stamp); });
-  out.querySelector('.save-btn').onclick = () => saveCharts(variant === 'set', sheets, out);
-}
-
-async function renderCharts(a, btn, out) {
-  btn.disabled = true;
-  const t = performance.now();
-  btn.textContent = 'Erzeuge Karten …';
-  out.innerHTML = '<div class="sub">Der Generator läuft (bei neuen Plätzen mit Extraktion etwas länger).</div>';
-  let r;
-  try {
-    r = await invoke('render_charts', { name: info.name, airfield: a.name });
-  } catch (e) {
-    r = { ok: false, sheets: [], log: String(e) };
+// thumbnails (grouped per airfield when asked), sheet viewer and 'save as' for a list of sheets
+// saveHost: where the 'save as' bar goes (the sheet menu keeps it below its scrolling preview)
+function showSheets(out, sheets, grouped, saveHost = out) {
+  if (saveHost && saveHost !== out) saveHost.innerHTML = '';
+  if (!sheets.length) { out.innerHTML = ''; return; }
+  const stamp = Date.now(), year = curYear;
+  const thumb = (s, i) => `<img src="${thumbUrl(year, s, stamp)}" title="${esc(s)}" data-i="${i}" loading="lazy">`;
+  let body = '';
+  if (grouped) {
+    let i = 0;
+    const groups = [];
+    for (const s of sheets) {
+      const k = afKey(s);
+      if (!groups.length || groups[groups.length - 1].k !== k) groups.push({ k, list: [] });
+      groups[groups.length - 1].list.push([s, i++]);
+    }
+    body = groups.map((g) => `<div class="tgroup"><div class="sub">${esc(g.k.replace(/_/g, ' '))}</div><div class="thumbs">`
+      + g.list.map(([s, j]) => thumb(s, j)).join('') + '</div></div>').join('');
+  } else {
+    body = '<div class="thumbs">' + sheets.map(thumb).join('') + '</div>';
   }
-  btn.disabled = false;
-  btn.textContent = 'Karten neu erzeugen';
-  const secs = ((performance.now() - t) / 1000).toFixed(0);
-  if (!r.ok) {
-    out.innerHTML = `<div class="err">Fehlgeschlagen nach ${secs} s</div><pre>${esc(r.log)}</pre>`;
-    return;
-  }
-  if (!details[a.name]) { delete details[a.name]; showInfo(a); return; }   // data were just extracted: show them
-  showSheets(out, 'single', r.sheets, '');
+  const bar = '<div class="save"><button class="save-btn">Exportieren …</button><div class="save-out sub"></div></div>';
+  out.innerHTML = body + (saveHost === out ? bar : '');
+  if (saveHost && saveHost !== out) saveHost.innerHTML = bar;
+  out.querySelectorAll('.thumbs img').forEach((img) => { img.onclick = () => openSheets(year, sheets, +img.dataset.i, stamp); });
+  if (saveHost) saveHost.querySelector('.save-btn').onclick = () => saveCharts(sheets, saveHost);
 }
 
 // sheet viewer with paging (arrow buttons, ← →, Esc)
 let sheetNav = null;
-function openSheets(variant, sheets, i, stamp) {
+function openSheets(year, sheets, i, stamp) {
   const v = $('sheet-view');
   const show = (k) => {
     i = (k + sheets.length) % sheets.length;
     v.innerHTML = `<div class="bar"><span>${i + 1} / ${sheets.length} · ${esc(sheets[i])}</span><span>
         <button class="prev" title="Vorheriges Blatt (←)">‹</button><button class="next" title="Nächstes Blatt (→)">›</button>
         <button class="close" title="Schließen (Esc)">×</button></span></div>
-      <div class="pic"><img src="${sheetUrl(variant, sheets[i], stamp)}"></div>`;
+      <div class="pic"><img src="${sheetUrl(year, sheets[i], stamp)}"></div>`;
     v.querySelector('.prev').onclick = () => show(i - 1);
     v.querySelector('.next').onclick = () => show(i + 1);
     v.querySelector('.close').onclick = () => { v.classList.remove('open'); sheetNav = null; };
     const im = v.querySelector('.pic img');
-    im.onclick = () => im.classList.toggle('full');           // click: full resolution (scroll), click again: fit
+    im.onclick = () => im.classList.toggle('full');           // click: full size (scroll), click again: fit
     v.querySelectorAll('.prev, .next').forEach((b) => { b.disabled = sheets.length < 2; });
   };
   sheetNav = (d) => show(i + d);
@@ -550,44 +563,165 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight' && sheetNav) sheetNav(1);
 });
 
-// save cached sheets into a folder of the user's choice
-async function saveCharts(numbered, sheets, out) {
-  const msg = out.querySelector('.save-out'), svg = out.querySelector('.save-svg').checked;
-  const dir = await invoke('pick_folder', { start: store.get('save-dir', null) });
-  if (!dir) return;
-  store.set('save-dir', dir);
+// ---------------------------------------------------------------- save: Windows save dialog, then a confirmation
+// file types PNG, SVG, PDF (je Flugplatz), PDF (gesamt); the viewer lists what will be written (new / overwritten)
+async function saveCharts(sheets, out) {
+  const msg = out.querySelector('.save-out');
+  const several = new Set(sheets.map(afKey)).size > 1;
+  let kind = store.get('save-kind', 'png');
+  if (!several && kind === 'pdf_all') kind = 'pdf_each';     // one airfield: a single PDF type
+  const file = kind === 'pdf_all' ? `${info.name}_${curYear}.pdf`
+    : kind.startsWith('pdf') ? `${afKey(sheets[0])}_${curYear}.pdf` : `${exportName(sheets[0], curYear)}.${kind}`;
+  let picked;
   try {
-    let r = await invoke('save_charts', { name: info.name, numbered, sheets, dir, svg, overwrite: false });
-    if (r.exists.length) {
-      const list = r.exists.length > 12 ? r.exists.slice(0, 12).join('\n') + `\n… (${r.exists.length} Dateien)` : r.exists.join('\n');
-      if (!confirm(`Im Ordner gibt es schon:\n${list}\n\nÜberschreiben?`)) { msg.textContent = 'Nicht gespeichert.'; return; }
-      r = await invoke('save_charts', { name: info.name, numbered, sheets, dir, svg, overwrite: true });
-    }
-    msg.innerHTML = `${r.saved.length} Dateien gespeichert in<br>${esc(dir)}`;
-  } catch (e) {
-    msg.innerHTML = `<span class="err">Fehler: ${esc(e)}</span>`;
-  }
+    picked = await invoke('save_dialog', { start: store.get('save-dir', null), file, kind, single: !several });
+  } catch (e) { msg.innerHTML = `<span class="err">Fehler: ${esc(e)}</span>`; return; }
+  if (!picked) return;
+  const dir = picked.path.replace(/[\\/][^\\/]*$/, '');
+  store.set('save-dir', dir);
+  if (several || picked.kind !== 'pdf_each') store.set('save-kind', picked.kind);
+  let plan;
+  try {
+    plan = await invoke('save_plan', { name: info.name, sheets, path: picked.path, kind: picked.kind });
+  } catch (e) { msg.innerHTML = `<span class="err">Fehler: ${esc(e)}</span>`; return; }
+  const ok = await confirmSave(plan, dir);
+  if (!ok) { msg.textContent = 'Nicht gespeichert.'; return; }
+  msg.textContent = '';
+  const box = $('save-progress');
+  box.innerHTML = `<div class="box"><div class="head"><b>Exportieren</b></div><div class="t sub">Start …</div>
+    <div class="pbar"><div></div></div><div class="go"><button class="cancel">Abbrechen</button></div></div>`;
+  box.classList.add('open');
+  box.querySelector('.cancel').onclick = () => { invoke('save_cancel'); box.querySelector('.t').textContent = 'Wird abgebrochen …'; };
+  saveSink = (g) => {
+    box.querySelector('.pbar div').style.width = `${g.total ? 100 * g.done / g.total : 0}%`;
+    if (g.file) box.querySelector('.t').textContent = `${g.file} · Blatt ${Math.min(g.done + 1, g.total)} von ${g.total}`;
+  };
+  try {
+    const r = await invoke('save_write', { name: info.name, sheets, path: picked.path, kind: picked.kind });
+    const n = r.files.length;
+    msg.innerHTML = (r.cancelled ? 'Abgebrochen. ' : '') + `${n} ${n === 1 ? 'Datei' : 'Dateien'} gespeichert in<br>${esc(dir)}`;
+    if (!r.cancelled && n) invoke('open_saved', { files: r.files });   // a single PDF opens, else the folder
+  } catch (e) { msg.innerHTML = `<span class="err">Fehler: ${esc(e)}</span>`; }
+  saveSink = null;
+  box.classList.remove('open');
+}
+let saveSink = null;
+window.__TAURI__.event.listen('save-progress', (e) => { if (saveSink) saveSink(e.payload); });
+
+function confirmSave(plan, dir) {
+  return new Promise((resolve) => {
+    const p = $('save-confirm');
+    const n = plan.filter((f) => f.exists).length;
+    p.innerHTML = `<div class="box"><div class="head"><b>Exportieren</b></div>
+      <div class="sub">${plan.length} ${plan.length === 1 ? 'Datei' : 'Dateien'} in ${esc(dir)}${n ? ` · ${n} ${n === 1 ? 'wird' : 'werden'} überschrieben` : ''}</div>
+      <div class="files">${plan.map((f) => `<div class="${f.exists ? 'over' : 'new'}"><span>${esc(f.file.replace(/^.*[\\/]/, ''))}</span>
+        <small>${f.exists ? 'überschreiben' : 'neu'}</small></div>`).join('')}</div>
+      <div class="go"><button class="cancel">Abbrechen</button><button class="ok">Exportieren</button></div></div>`;
+    p.classList.add('open');
+    const done = (v) => { p.classList.remove('open'); document.removeEventListener('keydown', key, true); resolve(v); };
+    const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } else if (e.key === 'Enter') { e.stopPropagation(); done(true); } };
+    document.addEventListener('keydown', key, true);
+    p.querySelector('.cancel').onclick = () => done(false);
+    p.querySelector('.ok').onclick = () => done(true);
+    p.querySelector('.ok').focus();
+  });
 }
 
-// ---------------------------------------------------------------- reference date of the magnetic variation, per map
-// (default: mission_date of the preset); shown where sheets are made, stored in config.json
-function dateField() {
-  return `<div class="mdate"><span title="Bezugsdatum der Missweisung (magnetische Kurse, VAR im Nordpfeil)">Missweisung zum</span>
-    <input type="date" class="mdate-in"><button class="mdate-reset" title="Datum aus dem Preset">↺</button></div>`;
+// ---------------------------------------------------------------- year of the magnetic variation, per map
+// the sheets are drawn without variation; it is set in for this year when they are shown or saved (GND: course
+// numbers and north arrow). Dropdown: preset year on top, then every year down to 1900; typing a year jumps to it
+function yearField() {
+  return `<div class="mdate"><span title="Jahr der Missweisung (magnetische Kurse, VAR im Nordpfeil der GND-Blätter)">Missweisung</span>
+    <div class="ypick"><button class="ycur" type="button"></button><div class="ylist"></div></div></div>`;
 }
-async function bindDate(root) {
-  const inp = root.querySelector('.mdate-in'), rst = root.querySelector('.mdate-reset');
-  if (!inp) return;
-  const load = async () => {
-    const d = await invoke('map_date', { name: info.name });
-    inp.value = d.date || '';
-    rst.disabled = !d.preset || d.date === d.preset;
-    rst.title = d.preset ? `Datum aus dem Preset: ${d.preset}` : 'kein Datum im Preset';
+async function bindYear(root, onChange) {
+  const btn = root.querySelector('.ycur'), list = root.querySelector('.ylist');
+  if (!btn) return () => {};
+  let st = null, typed = '', typedAt = 0, sel = -1;
+  const refresh = async () => {
+    st = await invoke('map_years', { name: info.name, airfields: [] });
+    curYear = st.year;
+    btn.innerHTML = `${st.year}${st.year === st.preset ? ' <small>(Preset)</small>' : ''} ▾`;
   };
-  inp.onchange = async () => { await invoke('set_map_date', { name: info.name, date: inp.value || null }); load(); };
-  rst.onclick = async () => { await invoke('set_map_date', { name: info.name, date: null }); load(); };
-  load();
+  const rows = () => {
+    const out = [];
+    if (st.preset != null) out.push({ y: st.preset, label: `${st.preset} <small>(Preset)</small>` }, { sep: true });
+    for (let y = new Date().getFullYear(); y >= 1900; y--) if (y !== st.preset) out.push({ y, label: `${y}` });
+    return out;
+  };
+  const choose = async (y) => {
+    close();
+    await invoke('set_map_year', { name: info.name, year: y });
+    await refresh();
+    onChange();
+  };
+  const render = () => {
+    list.innerHTML = rows().map((x) => (x.sep ? '<hr>' : `<div data-y="${x.y}" class="${x.y === st.year ? 'cur' : ''}">${x.label}</div>`)).join('');
+    list.querySelectorAll('div[data-y]').forEach((d) => { d.onmousedown = (e) => { e.preventDefault(); choose(+d.dataset.y); }; });
+  };
+  const items = () => [...list.querySelectorAll('div[data-y]')];
+  const mark = (i) => {
+    const it = items();
+    if (!it.length) return;
+    sel = Math.max(0, Math.min(it.length - 1, i));
+    it.forEach((d, k) => d.classList.toggle('sel', k === sel));
+    it[sel].scrollIntoView({ block: 'nearest' });
+  };
+  const open = () => { render(); list.classList.add('open'); mark(items().findIndex((d) => +d.dataset.y === st.year)); };
+  function close() { list.classList.remove('open'); }
+  btn.onclick = () => (list.classList.contains('open') ? close() : open());
+  btn.onblur = () => setTimeout(close, 150);
+  btn.onkeydown = (e) => {
+    const isOpen = list.classList.contains('open');
+    if (/^\d$/.test(e.key)) {                         // type a year: jump there
+      if (!isOpen) open();
+      typed = (performance.now() - typedAt > 1200 ? '' : typed) + e.key; typedAt = performance.now();
+      const k = items().findIndex((d) => d.dataset.y.startsWith(typed));
+      if (k >= 0) mark(k);
+      e.preventDefault();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (!isOpen) open(); else mark(sel + (e.key === 'ArrowDown' ? 1 : -1));
+      e.preventDefault();
+    } else if (e.key === 'Enter' && isOpen && sel >= 0) { choose(+items()[sel].dataset.y); e.preventDefault(); }
+    else if (e.key === 'Escape' && isOpen) { close(); e.stopPropagation(); }
+  };
+  await refresh();
+  return refresh;
 }
+
+// ---------------------------------------------------------------- info box: sheets of one airfield for the year
+async function showInfo(a) {
+  hideHover();
+  const d = await loadDetails(a);
+  let h = `<button class="close" title="Schließen">×</button>` + infoHead(a, d);
+  h += `<div class="render"><div class="gen-note sub"></div><div class="gen-out"></div></div>`;
+  $('info').innerHTML = h;
+  $('info').classList.add('open');
+  $('info').querySelector('.close').onclick = () => $('info').classList.remove('open');
+  const box = $('info').querySelector('.render'), out = box.querySelector('.gen-out'), note = box.querySelector('.gen-note');
+  const update = async () => {
+    const [cached, status] = await Promise.all([
+      invoke('cached_sheets', { name: info.name, airfield: a.name }),
+      invoke('sheet_status', { name: info.name, airfields: [a.name] }),
+    ]);
+    if ($('info').querySelector('.render') !== box) return;    // another airfield was opened meanwhile
+    const st = status[a.name];
+    note.textContent = st === 'ok' ? '' : st === 'nodata' ? 'Noch nicht eingelesen …'
+      : cached.length ? 'Wird aktualisiert …' : 'Blätter werden erzeugt …';
+    if (st !== 'ok') invoke('prioritize', { airfields: [a.name] });
+    showSheets(out, cached, false);
+  };
+  sheetsReady.info = (af) => { if (af === a.name) update(); };
+  hooks.year.info = update;
+  update();
+}
+
+// background drawing: callbacks of the open info box / sheet menu, called when an airfield's sheets are ready
+const sheetsReady = {};
+window.__TAURI__.event.listen('sheets-ready', (e) => {
+  if (!info || e.payload.map !== info.name) return;
+  Object.values(sheetsReady).forEach((f) => f && f(e.payload.airfield));
+});
 
 // ---------------------------------------------------------------- settings: DCS installation, data folder
 const NO_DCS = 'DCS nicht gefunden: unter „Einstellungen“ den DCS-Ordner wählen';
@@ -597,26 +731,38 @@ async function openSettings() {
   p.innerHTML = `<div class="box"><div class="head"><b>Einstellungen</b><button class="close" title="Schließen">×</button></div>
     <label class="sub">DCS-Installation (Ordner mit Mods\\terrains)</label>
     <div class="row"><input class="dcs" type="text" spellcheck="false" value="${esc(s.configured || s.dcs || '')}" placeholder="nicht gefunden">
-      <button class="browse">Durchsuchen …</button></div>
-    <div class="sub">${s.configured ? 'Selbst gewählt.' : s.dcs ? 'Automatisch gefunden.' : 'Nicht gefunden: bitte wählen.'}
-      Leer lassen = automatisch suchen.</div>
-    <label class="sub">Datenordner (Einstellungen, Presets, extrahierte Daten, erzeugte Blätter)</label>
-    <div class="path">${esc(s.home)}</div>
-    ${s.fallback ? '<div class="warn">Der Ordner des Programms ist nicht beschreibbar (z. B. unter C:\\Program Files): die Daten liegen deshalb hier.</div>' : ''}
+      <button class="browse-dcs">Durchsuchen …</button></div>
+    <div class="sub">${s.configured ? 'Selbst gewählt.' : s.dcs ? 'Automatisch gefunden.' : 'Nicht gefunden: bitte wählen.'} Leer lassen = automatisch suchen.</div>
+    <label class="sub">Datenordner (Einstellungen, Presets, eingelesene Daten, Kartenblätter)</label>
+    <div class="row"><input class="data" type="text" spellcheck="false" value="${esc(s.home)}">
+      <button class="browse-data">Durchsuchen …</button></div>
+    <div class="sub">${s.custom ? 'Selbst gewählt.' : 'Standard.'} Leer lassen = Standard (${esc(s.default)}).</div>
+    <label class="sub"><input type="checkbox" class="copy" checked> vorhandene Daten in den neuen Ordner mitnehmen</label>
+    ${s.fallback ? '<div class="warn">Der Ordner des Programms ist nicht beschreibbar (z. B. unter C:\\Program Files): die Daten liegen deshalb unter %LOCALAPPDATA%.</div>' : ''}
+    <div class="sub">Ein anderer Datenordner startet den Viewer neu.</div>
     <div class="err"></div>
     <div class="go"><button class="save">Übernehmen</button></div></div>`;
   p.classList.add('open');
   const close = () => p.classList.remove('open');
   p.querySelector('.close').onclick = close;
-  p.querySelector('.browse').onclick = async () => {
-    const d = await invoke('pick_folder', { start: p.querySelector('.dcs').value || null, title: 'DCS-Installation wählen' });
-    if (d) p.querySelector('.dcs').value = d;
+  const browse = (cls, title) => async () => {
+    const d = await invoke('pick_folder', { start: p.querySelector(cls).value || null, title });
+    if (d) p.querySelector(cls).value = d;
   };
+  p.querySelector('.browse-dcs').onclick = browse('.dcs', 'DCS-Installation wählen');
+  p.querySelector('.browse-data').onclick = browse('.data', 'Datenordner wählen');
   p.querySelector('.save').onclick = async () => {
+    const err = p.querySelector('.err');
     try {
       await invoke('set_dcs_dir', { path: p.querySelector('.dcs').value });
+      const data = p.querySelector('.data').value.trim();
+      if (data !== s.home) {
+        err.textContent = 'Daten werden übernommen, der Viewer startet neu …';
+        await invoke('set_data_dir', { path: data === s.default ? '' : data, copy: p.querySelector('.copy').checked });
+        return;
+      }
     } catch (e) {
-      p.querySelector('.err').textContent = String(e);
+      err.textContent = String(e);
       return;
     }
     close();
@@ -629,32 +775,70 @@ async function openSettings() {
   };
 }
 
-// ---------------------------------------------------------------- sheet menu: several airfields at once, numbered
+// ---------------------------------------------------------------- sheet menu: save the sheets of several airfields
+// every sheet is drawn in the background when a map is read in; ticked airfields show their sheets at once
+// (grouped per airfield), airfields still to draw are moved ahead and appear when ready
 let batchSel = new Set();
+let exportSel = [];                                   // sheets of the ticked airfields: what 'Export …' writes
+// fixed airfield list left of the map: tick airfields (a click on the name ticks too), their sheets show below;
+// 'Export …' in the header exports them
 async function openBatch() {
   const p = $('batch');
-  if (p.classList.contains('open')) { p.classList.remove('open'); $('batch-btn').classList.remove('active'); return; }
-  p.classList.add('open'); $('batch-btn').classList.add('active');
-  const cached = new Set(await invoke('cached_airfields', { name: info.name, numbered: false }));
   const list = [...fields].sort((a, b) => a.name.localeCompare(b.name));
   batchSel = new Set([...batchSel].filter((n) => list.some((a) => a.name === n)));
-  p.innerHTML = `<div class="head"><b>Blätter erstellen · ${esc(info.name)}</b><button class="close" title="Schließen">×</button></div>
-    <div class="sub">GND- und PAR-Blätter ohne Nummer. ● = im Cache. Typen wie unter „Ebenen“.</div>
-    <div class="kinds">${KINDS.filter(([k]) => list.some((a) => a.kind === k)).map(([k, n]) =>
-      `<label><input type="checkbox" data-kind="${k}" ${kindsOn.has(k) ? 'checked' : ''}> ${n}</label>`).join('')}</div>
+  p.innerHTML = `<div class="head"><b>Flugplätze · ${esc(info.name)}</b></div>
     <div class="tools"><input class="filter" type="search" placeholder="Filter" spellcheck="false">
       <button class="all">Alle</button><button class="none">Keine</button></div>
     <div class="list">${list.map((a) => `<label data-n="${esc(a.name)}" data-kind="${a.kind}">
       <input type="checkbox" ${batchSel.has(a.name) ? 'checked' : ''}>
-      <span>${esc(a.name)}</span><small>${a.code || ''}</small><i>${cached.has(a.name) ? '●' : ''}</i></label>`).join('')}</div>
-    ${dateField()}<div class="go"><button class="run">Erzeugen</button></div><div class="bar-wrap"><div class="pbar"><div></div></div><div class="ptext sub"></div></div>
-    <div class="result"></div>`;
-  bindDate(p);
+      <span>${esc(a.name)}</span><small>${a.code || ''}</small><i class="dot none"></i></label>`).join('')}</div>
+    <div class="grip" title="Ziehen: Vorschaubereich größer oder kleiner"></div>
+    <div class="pending sub"></div>
+    <div class="result"></div><div class="save-out sub"></div>`;
   const rows = [...p.querySelectorAll('.list label')];
-  const count = () => { p.querySelector('.run').textContent = `Erzeugen (${batchSel.size})`; p.querySelector('.run').disabled = !batchSel.size; };
+  const res = p.querySelector('.result'), pend = p.querySelector('.pending');
+  // the grip is the lower edge of the list: dragging it sets the list height, the preview fills the rest
+  const lst = p.querySelector('.list');
+  lst.style.height = `${store.get('side-list-h', 320)}px`;
+  p.querySelector('.grip').onpointerdown = (e) => {
+    const g = e.currentTarget, y0 = e.clientY, h0 = lst.offsetHeight;
+    const max = p.clientHeight - 200;
+    g.setPointerCapture(e.pointerId);
+    g.onpointermove = (m) => { lst.style.height = `${Math.max(100, Math.min(max, h0 + m.clientY - y0))}px`; };
+    g.onpointerup = () => { g.onpointermove = g.onpointerup = null; store.set('side-list-h', lst.offsetHeight); };
+  };
+  let status = {}, timer = null;
+  const sorted = () => [...batchSel].sort((a, b) => a.localeCompare(b));
+  // dots in the list: green = sheets ready, orange = outdated (being drawn again), none = not drawn yet
+  const dot = (r) => {
+    const s = status[r.dataset.n];
+    r.querySelector('i').className = `dot ${s === 'ok' ? 'g' : s === 'stale' ? 'o' : 'none'}`;
+  };
+  const loadStatus = async (names = list.map((a) => a.name)) => {
+    Object.assign(status, await invoke('sheet_status', { name: info.name, airfields: names }));
+    rows.forEach(dot);
+  };
+  const showPending = () => {
+    const n = sorted().filter((a) => status[a] !== 'ok').length;
+    pend.textContent = n ? `${n} ${n === 1 ? 'Platz wird' : 'Plätze werden'} noch erzeugt …` : '';
+  };
+  // sheets of the ticked airfields, at once; those still to draw go first in the background run
+  const showCached = async () => {
+    const names = sorted();
+    const waiting = names.filter((a) => status[a] !== 'ok');
+    if (waiting.length) invoke('prioritize', { airfields: waiting });
+    const m = names.length ? await invoke('cached_sheets_many', { name: info.name, airfields: names }) : {};
+    exportSel = names.flatMap((n) => m[n] || []);
+    showSheets(res, exportSel, true, null);
+    showPending();
+    const b = $('batch-btn');
+    b.disabled = !exportSel.length;
+    b.title = exportSel.length ? `${exportSel.length} Blätter von ${names.length} Flugplätzen exportieren (PNG, SVG, PDF)` : 'Flugplätze in der Liste links anhaken';
+  };
+  const changed = () => { showPending(); clearTimeout(timer); timer = setTimeout(showCached, 150); };
   rows.forEach((r) => {
     const cb = r.querySelector('input');
-    cb.onchange = () => { cb.checked ? batchSel.add(r.dataset.n) : batchSel.delete(r.dataset.n); count(); };
+    cb.onchange = () => { cb.checked ? batchSel.add(r.dataset.n) : batchSel.delete(r.dataset.n); changed(); };
   });
   const visible = () => rows.filter((r) => r.style.display !== 'none' && !r.classList.contains('na'));
   const refilter = () => {
@@ -664,50 +848,18 @@ async function openBatch() {
       r.style.display = show ? '' : 'none';
       if (!show && batchSel.delete(r.dataset.n)) r.querySelector('input').checked = false;   // hidden = not selected
     });
-    count();
+    changed();
   };
   p.querySelector('.filter').oninput = refilter;
-  p.querySelectorAll('.kinds input').forEach((cb) => {
-    cb.onchange = () => {
-      cb.checked ? kindsOn.add(cb.dataset.kind) : kindsOn.delete(cb.dataset.kind);
-      store.set('kinds', [...kindsOn]); renderLayerPanel(); updateLabels(); refilter();
-    };
-  });
-  p.querySelector('.all').onclick = () => { visible().forEach((r) => { r.querySelector('input').checked = true; batchSel.add(r.dataset.n); }); count(); };
-  p.querySelector('.none').onclick = () => { visible().forEach((r) => { r.querySelector('input').checked = false; batchSel.delete(r.dataset.n); }); count(); };
-  p.querySelector('.close').onclick = () => { p.classList.remove('open'); $('batch-btn').classList.remove('active'); };
-  p.querySelector('.run').onclick = () => runBatch(p);
-  refilter();
-}
-
-async function runBatch(p) {
-  const names = [...batchSel].sort();
-  const run = p.querySelector('.run'), bar = p.querySelector('.pbar div'), txt = p.querySelector('.ptext'), res = p.querySelector('.result');
-  run.disabled = true; run.textContent = 'Läuft …';
-  p.querySelector('.bar-wrap').classList.add('on');
-  bar.style.width = '0%'; txt.textContent = 'Start …'; res.innerHTML = '';
-  const t = performance.now();
-  progressSink = (g) => {
-    bar.style.width = `${g.phase === 'extract' ? g.pct / 2 : g.pct}%`;
-    txt.textContent = `${g.phase === 'extract' ? 'Extraktion' : 'Karten'} ${g.n}/${g.total} · ${g.what}`;
+  hooks.kinds.batch = refilter;
+  hooks.year.batch = () => showCached();
+  p.querySelector('.all').onclick = () => { visible().forEach((r) => { r.querySelector('input').checked = true; batchSel.add(r.dataset.n); }); changed(); };
+  p.querySelector('.none').onclick = () => { visible().forEach((r) => { r.querySelector('input').checked = false; batchSel.delete(r.dataset.n); }); changed(); };
+  // an airfield finished in the background: its dot, and the preview when it is ticked
+  sheetsReady.batch = async (af) => {
+    await loadStatus([af]);
+    if (batchSel.has(af)) changed(); else showPending();
   };
-  let r;
-  try {
-    r = await invoke('render_batch', { name: info.name, airfields: names });
-  } catch (e) {
-    r = { ok: false, sheets: [], log: String(e) };
-  }
-  progressSink = null;
-  bar.style.width = '100%';
-  const secs = ((performance.now() - t) / 1000).toFixed(0);
-  run.disabled = false; run.textContent = `Erzeugen (${batchSel.size})`;
-  if (!r.ok) {
-    txt.textContent = '';
-    res.innerHTML = `<div class="err">Fehlgeschlagen nach ${secs} s</div><pre>${esc(r.log)}</pre>`;
-    return;
-  }
-  txt.textContent = `${names.length} Plätze, ${r.sheets.length} Blätter in ${secs} s (unveränderte aus dem Cache)`;
-  showSheets(res, 'single', r.sheets, '');
-  const cached = new Set(await invoke('cached_airfields', { name: info.name, numbered: false }));
-  p.querySelectorAll('.list label').forEach((l) => { l.querySelector('i').textContent = cached.has(l.dataset.n) ? '●' : ''; });
+  await loadStatus();
+  refilter();
 }

@@ -13,18 +13,20 @@
     <span class="search-box"><input id="search" type="search" placeholder="Suchen: Ort, Flugplatz, ICAO (Strg+F)" autocomplete="off" spellcheck="false"><button id="search-drop" title="Alle Flugplätze" tabindex="-1">▾</button><div id="search-list"></div></span>
     <select id="style-select" title="Kartenstil"></select>
     <button id="layers-btn" title="Ebenen">Ebenen</button>
-    <button id="batch-btn" title="Kartenblätter für mehrere Plätze erstellen">Blätter erstellen</button>
     <button id="measure" title="Strecke messen (M)">Messen</button>
-    <button id="settings-btn" title="Einstellungen">Einstellungen</button>
     <span id="status"></span>
+    <button id="batch-btn" title="Flugplätze in der Liste links anhaken">⤓ Export …</button>
+    <button id="settings-btn" title="Einstellungen">Einstellungen</button>
   </header>
+  <div id="subbar"></div>
   <div id="layers"></div>
-  <div id="map"></div>
+  <div id="main"><div id="batch"></div><div id="map"></div></div>
   <div id="info"></div>
   <div id="hover"></div>
-  <div id="batch"></div>
   <div id="sheet-view"></div>
   <div id="settings"></div>
+  <div id="save-confirm"></div>
+  <div id="save-progress"></div>
   <div id="xbar"><div class="t"></div><div class="pbar"><div></div></div><div class="sub"></div></div>
   <footer>
     <span id="coords">–</span>
