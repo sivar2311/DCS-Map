@@ -164,6 +164,43 @@ impl Scene {
             .collect()
     }
 
+    /// every instance inside the box as (model index, x, z, heading), without model name strings (tile drawing)
+    pub fn query_idx(&self, minx: f64, minz: f64, maxx: f64, maxz: f64) -> Vec<(usize, f64, f64, Option<f64>)> {
+        let mut res = Vec::new();
+        let m = &self.m[..];
+        for nd in &self.nodes {
+            let bb = nd.bbox;
+            if bb[3] < minx || bb[0] > maxx || bb[5] < minz || bb[2] > maxz {
+                continue;
+            }
+            let (a, b) = (&nd.attrs, self.b);
+            let p = a["P"];
+            let ty = a.get("TYPE_OPTIONS").map(|t| (t, 0xFFFFu32)).or_else(|| a.get("TYPE").map(|t| (t, u32::MAX)));
+            let Some((ty, mask)) = ty else { continue };
+            for i in 0..nd.n {
+                let q = b + p.off + i * p.stride;
+                let (x, z) = (f32le(m, q) as f64 + nd.tx, f32le(m, q + 8) as f64 + nd.tz);
+                if x < minx || x > maxx || z < minz || z > maxz {
+                    continue;
+                }
+                let t = (u32le(m, b + ty.off + i * ty.stride) & mask) as usize;
+                let hd = if let Some(t) = a.get("AXIS") {
+                    let q = b + t.off + i * t.stride;
+                    let xx = (u16le(m, q) as f64 - 32768.0) / 32767.0;
+                    let xz = (u16le(m, q + 4) as f64 - 32768.0) / 32767.0;
+                    Some(xz.atan2(xx).to_degrees())
+                } else {
+                    a.get("AXISX").map(|t| {
+                        let q = b + t.off + i * t.stride;
+                        (f32le(m, q + 4) as f64).atan2(f32le(m, q) as f64).to_degrees()
+                    })
+                };
+                res.push((t, x, z, hd));
+            }
+        }
+        res
+    }
+
     /// every instance inside the box (optionally filtered by model name)
     pub fn query(&self, minx: f64, minz: f64, maxx: f64, maxz: f64, filter: Option<&dyn Fn(&str) -> bool>) -> Vec<Instance> {
         let mut res = Vec::new();

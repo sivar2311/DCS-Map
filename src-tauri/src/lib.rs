@@ -8,6 +8,7 @@ mod home;
 mod overview;
 mod render;
 mod satellite;
+mod scenery;
 mod sheets;
 
 use dcs_core::{projection, rn5, sup5, surface};
@@ -27,6 +28,8 @@ struct MapData {
     /// Mission Editor vector map, read on first use
     layers: OnceLock<HashMap<&'static str, sup5::Layer>>,
     satellite: OnceLock<satellite::Satellite>,
+    /// buildings and trees of the scene file, drawn over the satellite ground
+    scenery: OnceLock<Option<scenery::Scenery>>,
     /// boxes (min x, min z, max x, max z) of airfields the chart generator classified as grass
     grass: Vec<[f64; 4]>,
 }
@@ -34,6 +37,10 @@ struct MapData {
 impl MapData {
     fn satellite(&self) -> &satellite::Satellite {
         self.satellite.get_or_init(|| satellite::Satellite::open(&self.dir))
+    }
+
+    fn scenery(&self) -> Option<&scenery::Scenery> {
+        self.scenery.get_or_init(|| scenery::Scenery::open(&self.dir)).as_ref()
     }
 
     fn layers(&self) -> &HashMap<&'static str, sup5::Layer> {
@@ -123,7 +130,7 @@ fn load(state: &AppState, name: &str) -> Result<Arc<MapData>, String> {
     let surface = Surface::open(path.to_str().unwrap()).map_err(|e| format!("{}: {e}", path.display()))?;
     let projection = Projection::fit(&projection::beacon_samples(dir.to_str().unwrap()));
     let grass = grass_boxes(name);
-    let md = Arc::new(MapData { dir, surface, projection, layers: OnceLock::new(), satellite: OnceLock::new(), grass });
+    let md = Arc::new(MapData { dir, surface, projection, layers: OnceLock::new(), satellite: OnceLock::new(), scenery: OnceLock::new(), grass });
     state.maps.lock().unwrap().insert(name.to_string(), md.clone());
     Ok(md)
 }
@@ -838,6 +845,11 @@ fn tile_response(state: &AppState, path: &str) -> tauri::http::Response<Vec<u8>>
         }
         let mut pm = tiny_skia::Pixmap::new(256, 256).unwrap();
         pm.data_mut().copy_from_slice(&pixels);
+        if m <= scenery::MAX_MPP {
+            if let Some(sc) = md.scenery() {
+                sc.draw(&mut pm, x0, z0, x1, z1, m);
+            }
+        }
         (pm, triangles)
     } else if render::STYLES.contains(&layer) {
         let (pm, st) = render::render_tile(&md.surface, &md.grass, layer, z, x, y);

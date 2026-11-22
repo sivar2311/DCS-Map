@@ -6,6 +6,7 @@ pub mod clipmap;
 pub mod lua;
 pub mod magvar;
 pub mod projection;
+pub mod rn4;
 pub mod rn5;
 pub mod scn5;
 pub mod sup5;

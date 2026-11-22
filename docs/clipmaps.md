@@ -110,3 +110,23 @@ cargo run --manifest-path src-tauri/Cargo.toml --example satellite_preview -- \
 Arguments after the terrain/output paths are zoom, Leaflet tile x, Leaflet tile y,
 and square tile count. The preview preserves missing imagery as transparent pixels;
 the app additionally fills those pixels using the existing land-use terrain renderer.
+
+## Scenery over the ground (2026-11-22)
+
+The 1 m patches contain bare ground only (no houses), the 4 m imagery has coarse baked-in houses; mixing
+them produced hard edges. The Mission Editor draws roads and scene objects on top of the ground, so the
+viewer does the same from zoom 11 (`src-tauri/src/scenery.rs`):
+
+- **Roads and rail**: `roads/<Map>.rn4` (`crates/dcs-core/src/rn4.rs`). Edge record marker
+  `u32 0, u32 0x00063F80`, then `u8 0, u8 0, u8 class (2 road, 1 rail), u8 edge type index`, `u32 node a`,
+  `u32 node b`, `u32 0`, `u32 n`, `n × f64[3]` points (x, height, z), `u32 n` again, `n × f64[3]` tangents,
+  variable data. GermanyColdWar: 1,614,537 edges, read in ~1.5 s. Records with other headers (a few hundred)
+  are skipped. Bands by type (motorway 16 m, primary 8 m with dashes, secondary/link 6 m, track 3 m unpaved,
+  rail 3.5 m ballast; tunnels not drawn).
+- **Buildings**: every `scn5` instance whose model box is ≥ 2.5 m high, both sides ≥ 2.5 m and ≥ 10 m²,
+  drawn as the model box footprint rotated by the instance heading, with roof colour and shadow.
+- **Trees**: instances whose model name is a species of `surfaceDetails/*.ref`. Forest areas come from
+  `surfaceDetails/<Map>.sd5`, which is not read yet.
+
+Check against the ME screenshots at EDDH: roads lie on the road beds of the imagery, house rows match.
+`satellite_preview` draws the scenery too (`NO_SCENERY=1` for the bare ground).

@@ -1,0 +1,241 @@
+//! Scenery drawn over the satellite ground: roads and rail of `roads/<Map>.rn4`, buildings and trees of
+//! `Scenes/<Map>.scn5`.
+//! The colour clipmaps contain the bare ground only (the finer 1 m patches carry no houses at all), the Mission
+//! Editor draws the scene objects on top. Generic rules from the model bounding box, no per-model tables:
+//! - tree: the model name is a tree species of `surfaceDetails/*.ref` → round crown
+//! - building: at least 2.5 m high, both sides at least 2.5 m, 10 m² → rotated footprint, roof colour, shadow
+//! Lights, fences, poles, vehicles and other small objects fail the size rule.
+
+use dcs_core::rn4::Network;
+use dcs_core::scn5::Scene;
+use std::collections::HashSet;
+use std::path::Path;
+use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
+
+pub struct Scenery {
+    scene: Scene,
+    roads: Option<Network>,
+    /// model index -> kind
+    kinds: Vec<Kind>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    None,
+    Tree,
+    Building,
+}
+
+/// finest metres per pixel at which scenery is still drawn (zoom 11 and closer)
+pub const MAX_MPP: f64 = 4.0;
+
+fn tree_species(terrain: &Path) -> HashSet<String> {
+    std::fs::read_dir(terrain.join("surfaceDetails"))
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| {
+                    let p = e.path();
+                    (p.extension()?.to_str()?.eq_ignore_ascii_case("ref")).then(|| p.file_stem()?.to_str().map(|s| s.to_lowercase()))?
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+impl Scenery {
+    pub fn open(terrain: &Path) -> Option<Self> {
+        let name = terrain.file_name()?.to_str()?;
+        let scene = Scene::open(&terrain.join("Scenes").join(format!("{name}.scn5"))).ok()?;
+        let trees = tree_species(terrain);
+        let kinds = scene
+            .names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let n = n.to_lowercase();
+                if n.contains('@') {
+                    return Kind::None;
+                }
+                if trees.contains(&n) {
+                    return Kind::Tree;
+                }
+                let Some(b) = scene.bbox.get(i) else { return Kind::None };
+                let (w, h, d) = (b[3] - b[0], b[4] - b[1], b[5] - b[2]);
+                if h >= 2.5 && w >= 2.5 && d >= 2.5 && w * d >= 10.0 { Kind::Building } else { Kind::None }
+            })
+            .collect();
+        let roads = dcs_core::rn4::read(&terrain.join("roads").join(format!("{name}.rn4"))).ok();
+        Some(Scenery { scene, roads, kinds })
+    }
+
+    /// draw onto a tile covering (x0 south, z0 west, x1 north, z1 east) at m metres per pixel
+    pub fn draw(&self, pm: &mut Pixmap, x0: f64, z0: f64, x1: f64, z1: f64, m: f64) {
+        if m > MAX_MPP {
+            return;
+        }
+        if let Some(r) = &self.roads {
+            draw_roads(pm, r, x0, z0, x1, z1, m);
+        }
+        let pad = 40.0;
+        let items = self.scene.query_idx(x0 - pad, z0 - pad, x1 + pad, z1 + pad);
+        let px = |x: f64, z: f64| (((z - z0) / m) as f32, ((x1 - x) / m) as f32);
+        let mut trees = Vec::new();
+        let mut houses = Vec::new();
+        for (t, x, z, hd) in items {
+            match self.kinds.get(t) {
+                Some(Kind::Tree) => trees.push((t, x, z)),
+                Some(Kind::Building) => houses.push((t, x, z, hd.unwrap_or(0.0))),
+                _ => {}
+            }
+        }
+        // shadows (light from the north-west: shadow towards south-east), then roofs, then crowns
+        let shadow_off = |h: f64| (h * 0.35).min(8.0);
+        let mut shadow = PathBuilder::new();
+        let mut roofs: Vec<(PathBuilder, [u8; 3])> = Vec::new();
+        for &(t, x, z, hd) in &houses {
+            let b = self.scene.bbox[t];
+            let (c, s) = (hd.to_radians().cos(), hd.to_radians().sin());
+            let corner = |lx: f64, lz: f64| (x + lx * c - lz * s, z + lx * s + lz * c);
+            let pts = [corner(b[0], b[2]), corner(b[3], b[2]), corner(b[3], b[5]), corner(b[0], b[5])];
+            let so = shadow_off(b[4]);
+            let poly = |pb: &mut PathBuilder, dx: f64, dz: f64| {
+                for (k, &(wx, wz)) in pts.iter().enumerate() {
+                    let (a, bb) = px(wx + dx, wz + dz);
+                    if k == 0 { pb.move_to(a, bb) } else { pb.line_to(a, bb) }
+                }
+                pb.close();
+            };
+            poly(&mut shadow, -so, so);
+            let col = roof_colour(&self.scene.names[t], x, z);
+            let mut pb = PathBuilder::new();
+            poly(&mut pb, 0.0, 0.0);
+            roofs.push((pb, col));
+        }
+        let mut paint = Paint::default();
+        paint.anti_alias = true;
+        if let Some(p) = shadow.finish() {
+            paint.set_color_rgba8(0, 0, 0, 70);
+            pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+        }
+        let edge = Stroke { width: (0.6 / m).clamp(0.5, 1.5) as f32, ..Default::default() };
+        for (pb, c) in roofs {
+            let Some(p) = pb.finish() else { continue };
+            paint.set_color_rgba8(c[0], c[1], c[2], 255);
+            pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+            paint.set_color_rgba8(c[0] / 2, c[1] / 2, c[2] / 2, 200);
+            pm.stroke_path(&p, &paint, &edge, Transform::identity(), None);
+        }
+        // trees: shadow, crown, highlight
+        let crown = |t: usize| {
+            let b = self.scene.bbox[t];
+            (((b[3] - b[0]).max(b[5] - b[2]) * 0.5 * 0.55).clamp(1.5, 7.0), b[4])
+        };
+        for pass in 0..3 {
+            let mut pb = PathBuilder::new();
+            for &(t, x, z) in &trees {
+                let (r, h) = crown(t);
+                let (dx, dz, rr) = match pass {
+                    0 => (-shadow_off(h) * 0.5, shadow_off(h) * 0.5, r),
+                    1 => (0.0, 0.0, r),
+                    _ => (r * 0.25, -r * 0.25, r * 0.5),
+                };
+                let (a, b) = px(x + dx, z + dz);
+                pb.push_circle(a, b, (rr / m) as f32);
+            }
+            let Some(p) = pb.finish() else { continue };
+            match pass {
+                0 => paint.set_color_rgba8(0, 0, 0, 60),
+                1 => paint.set_color_rgba8(52, 78, 40, 235),
+                _ => paint.set_color_rgba8(84, 112, 62, 120),
+            }
+            pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+        }
+    }
+}
+
+/// band style of an edge type: (width m, edge colour, surface colour, centre dashes); None: not drawn
+fn road_style(class: u8, t: &str) -> Option<(f64, [u8; 4], [u8; 4], bool)> {
+    const ASPHALT: [u8; 4] = [74, 76, 80, 255];
+    const VERGE: [u8; 4] = [150, 140, 120, 150];
+    if t.contains("tunnel") {
+        return None;
+    }
+    if class == 1 {
+        return Some((3.5, [110, 104, 96, 230], [78, 72, 66, 255], false));
+    }
+    Some(match t.split('_').next().unwrap_or(t) {
+        "motorway" => (16.0, VERGE, ASPHALT, true),
+        "primary" => (8.0, VERGE, ASPHALT, true),
+        "viaduct" => (9.0, [60, 60, 64, 255], ASPHALT, true),
+        "secondary" | "link" => (6.0, VERGE, ASPHALT, false),
+        "tramway" => (2.5, [90, 90, 90, 200], [120, 118, 112, 255], false),
+        "track" => (3.0, [140, 128, 104, 90], [158, 146, 120, 230], false),
+        _ => (5.0, VERGE, ASPHALT, false),
+    })
+}
+
+/// roads and rail as bands: tracks first, then rail, then paved roads by width (wider roads on top)
+fn draw_roads(pm: &mut Pixmap, net: &Network, x0: f64, z0: f64, x1: f64, z1: f64, m: f64) {
+    let px = |x: f64, z: f64| (((z - z0) / m) as f32, ((x1 - x) / m) as f32);
+    let mut groups: Vec<(((u8, u32), [u8; 4], [u8; 4], bool), PathBuilder)> = Vec::new();
+    for i in net.query(x0 - 20.0, z0 - 20.0, x1 + 20.0, z1 + 20.0) {
+        let r = &net.roads[i];
+        let Some((w, edge, surf, dash)) = road_style(r.class, net.type_name(r)) else { continue };
+        // drawing order: unpaved tracks, rail, paved roads by width
+        let order = if net.type_name(r).starts_with("track") { 0 } else if r.class == 1 { 1 } else { 2 };
+        let key = ((order, (w * 10.0) as u32), edge, surf, dash);
+        let k = match groups.iter().position(|g| g.0 == key) {
+            Some(k) => k,
+            None => {
+                groups.push((key, PathBuilder::new()));
+                groups.len() - 1
+            }
+        };
+        let pb = &mut groups[k].1;
+        for (j, &(x, z)) in r.pts.iter().enumerate() {
+            let (a, b) = px(x, z);
+            if j == 0 { pb.move_to(a, b) } else { pb.line_to(a, b) }
+        }
+    }
+    groups.sort_by_key(|g| g.0 .0);
+    let mut paint = Paint::default();
+    paint.anti_alias = true;
+    let band = |w: f64| Stroke {
+        width: (w / m).max(1.0) as f32,
+        line_cap: tiny_skia::LineCap::Round,
+        line_join: tiny_skia::LineJoin::Round,
+        ..Default::default()
+    };
+    let paths: Vec<_> = groups.into_iter().filter_map(|(k, pb)| Some((k, pb.finish()?))).collect();
+    for (((_, w), edge, _, _), p) in &paths {
+        let w = *w as f64 / 10.0;
+        paint.set_color_rgba8(edge[0], edge[1], edge[2], edge[3]);
+        pm.stroke_path(p, &paint, &band(w + 2.0), Transform::identity(), None);
+    }
+    for (((_, w), _, surf, dash), p) in &paths {
+        let w = *w as f64 / 10.0;
+        paint.set_color_rgba8(surf[0], surf[1], surf[2], surf[3]);
+        pm.stroke_path(p, &paint, &band(w), Transform::identity(), None);
+        if *dash && m <= 1.0 {
+            let st = Stroke {
+                width: (0.15 / m).max(0.7) as f32,
+                dash: tiny_skia::StrokeDash::new(vec![(3.0 / m) as f32, (6.0 / m) as f32], 0.0),
+                ..Default::default()
+            };
+            paint.set_color_rgba8(225, 225, 215, 200);
+            pm.stroke_path(p, &paint, &st, Transform::identity(), None);
+        }
+    }
+}
+
+/// deterministic roof colour: the model picks a family, the position a small variation
+fn roof_colour(model: &str, x: f64, z: f64) -> [u8; 3] {
+    const ROOFS: [[u8; 3]; 6] = [[168, 84, 64], [146, 74, 58], [120, 120, 124], [92, 94, 100], [176, 168, 156], [136, 100, 80]];
+    let mut h: u32 = 2166136261;
+    for b in model.bytes() {
+        h = (h ^ b as u32).wrapping_mul(16777619);
+    }
+    let base = ROOFS[(h as usize) % ROOFS.len()];
+    let v = ((((x.floor() as i64).wrapping_mul(73856093) ^ (z.floor() as i64).wrapping_mul(19349663)) & 15) as i32) - 8;
+    base.map(|c| (c as i32 + v).clamp(0, 255) as u8)
+}

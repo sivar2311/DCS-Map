@@ -4,6 +4,9 @@
 #[allow(dead_code)]
 #[path = "../src/satellite.rs"]
 mod satellite;
+#[allow(dead_code)]
+#[path = "../src/scenery.rs"]
+mod scenery;
 
 use std::fs::File;
 use std::io::BufWriter;
@@ -24,13 +27,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let now = std::time::Instant::now();
     let sat = satellite::Satellite::open(Path::new(&a[1]));
     if !sat.available() { return Err("no supported clipmaps".into()); }
+    let scenery = if std::env::var_os("NO_SCENERY").is_some() { None } else { scenery::Scenery::open(Path::new(&a[1])) };
     let indexed = now.elapsed();
     let mut rgb = vec![0; side * side * 4];
     for r in 0..tiles {
         for c in 0..tiles {
             let x1 = -(ty + r as i64) as f64 * 256. * mpp;
             let z0 = (tx + c as i64) as f64 * 256. * mpp;
-            let p = sat.render(x1 - 256. * mpp, z0, x1, z0 + 256. * mpp, mpp);
+            let mut p = sat.render(x1 - 256. * mpp, z0, x1, z0 + 256. * mpp, mpp);
+            if let Some(sc) = &scenery {
+                let mut pm = tiny_skia::Pixmap::from_vec(p, tiny_skia::IntSize::from_wh(256, 256).unwrap()).unwrap();
+                sc.draw(&mut pm, x1 - 256. * mpp, z0, x1, z0 + 256. * mpp, mpp);
+                p = pm.take();
+            }
             for row in 0..256 {
                 let dst = ((r * 256 + row) * side + c * 256) * 4;
                 rgb[dst..dst + 1024].copy_from_slice(&p[row * 1024..(row + 1) * 1024]);
