@@ -11,12 +11,13 @@
 - [ ] Thumbnails are SVGs (0.6-5 MB): if scrolling stutters, write small preview PNGs when drawing.
 - [ ] Compare the SVG display in the viewer with the saved resvg PNG on a few sheets.
 - [ ] Placeholder for missing codes (`XXXX` or `----`), name and licence of the viewer: owner decisions.
-- [ ] **SAT additional surfaces**: identify the Mission Editor's detailed runway materials/markings and other
-      surface layers (including water), beyond the colour clipmap ground layer. Hamburg airport coordinates
-      visually confirmed by the owner; streets/roof patterns occur in the reconstructed city texture,
-      while the airport's finished pavement is absent. Format findings: `docs/clipmaps.md`,
-      airfield textures and the open transform/material questions: `docs/airfield-surfaces.md`.
-- [ ] **SAT forests**: reader for `surfaceDetails/<Map>.sd5` (forest areas / tree placement) and draw them like
-      the single scn5 trees. Buildings, roads and rail are drawn (`src-tauri/src/scenery.rs`).
+- [ ] **DCS satellite (`dcssat`), paused 2026-11-22**: draw what DCS itself renders, from DCS's own layers.
+      Runway surfaces are `Runway5.1` / `RunwayOnlay5.1` / `OnlayMarks5.1` blocks of `surface5` (not
+      `onlay.sup4`, which is radar points). Material-parameter table found; the mapping of `parametricUVW`
+      to texture U/V is still open. State, evidence and next steps: `docs/handover.md`,
+      `docs/airfield-surfaces.md`; probes: `tools/research/`.
+- [ ] **SAT (vector) airfields**: runway asphalt width is 0.7 × the rn5 type width (checked at EDDH only).
+- [ ] **SAT forests**: drawn from TRITYPE bit 1024 with generated crowns; `surfaceDetails/<Map>.sd5` (real
+      tree placement / species) is not read. Compare density and colour with the ME on more areas.
 - [ ] **SAT scenery on other maps**: rn4 layout and scn5 size rule checked on GermanyColdWar (Hamburg) only.
 - [ ] **SAT seasons**: default-season directories only for now; add explicit season selection later.

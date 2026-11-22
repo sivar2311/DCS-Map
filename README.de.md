@@ -15,9 +15,12 @@ DCS-Mission und keine zusätzlichen Programme und ändert nichts an DCS. DCS mus
   Höhenlinien und Kartenstil.
 - **Satellitenansicht** für Terrains mit unterstützten Farb-Clipmaps: DCS-eigene Bodentexturen, passend zur
   Zoomstufe. Gröbere Texturen füllen Abdeckungslücken; ohne Bilddaten erscheint die Landnutzung. Straßen und
-  Dachmuster können bereits Teil der Textur sein. Ab Zoomstufe 11 werden Straßen, Bahnstrecken, Gebäude und
-  einzelne Bäume des Terrains wie im Mission Editor darübergezeichnet; Wälder, detaillierte Pistenbeläge,
-  Markierungen und Wassereffekte fehlen noch. Verwendet werden die Texturen der Standardjahreszeit.
+  Dachmuster können bereits Teil der Textur sein. Ab Zoomstufe 11 werden Straßen, Bahnstrecken, Gebäude, Bäume,
+  Wälder und die befestigten Flugplatzflächen mit Start- und Rollbahnen ähnlich wie im Mission Editor
+  darübergezeichnet; die genauen Pistenmarkierungen und Wassereffekte fehlen noch. Die Ortsflächen der
+  Kartenebenen sind hier ausgeblendet.
+- **DCS-Satellit**: dieselben DCS-Bodentexturen ohne die nachgezeichneten Objekte. Diese Ansicht soll nur zeigen,
+  was DCS selbst rendert, und bekommt nach und nach weitere DCS-Ebenen; derzeit zeigt sie nur die Bodentexturen. Verwendet werden die Texturen der Standardjahreszeit.
   Die vorhandenen Overlays lassen sich darüberlegen; zum Prüfen der reinen Bodentextur die Gewässer-, Straßen-
   und Flugplatzgrafik-Ebenen ausschalten.
 - Ebenen zum Ein- und Ausschalten: Straßen, Bahnlinien, Gewässer, Grenzen, Stromleitungen, MGRS-Gitter,
@@ -66,7 +69,7 @@ dcs-map-viewer.exe --map GermanyColdWar --ll 53.630,9.988 --zoom 12 --style mema
 | `--map` | Name des Terrain-Ordners |
 | `--ll <lat>,<lon>` oder `--center <x>,<z>` | Kartenmitte (Breite/Länge oder DCS-Koordinaten in Metern) |
 | `--zoom <n>` | Zoomstufe, 0 = 8192 m/px … 15 = 0,25 m/px |
-| `--style` | `landuse`, `memap`, `topo`, `chart`, `satellite` (wenn verfügbar) |
+| `--style` | `landuse`, `memap`, `topo`, `chart`, `satellite`, `dcssat` (wenn verfügbar) |
 | `--layers` | Liste mit Kommas: `water`, `towns`, `power`, `rail`, `roads`, `borders`, `mgrs`, `lines`, `placenames`, `navaids` |
 
 ## Unter Ubuntu starten

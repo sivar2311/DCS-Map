@@ -5,7 +5,8 @@ terrains of a local DCS World installation and draws aerodrome charts (GND / PAR
 handed to other users as a single exe: no Python, no DCS script, no extracted DCS data in the package.
 
 Read this file and `README.md` before you change anything. Plans and decisions: `docs/rust-port-plan.md`,
-`docs/architecture-review.md`. Open points: `TODO.md`.
+`docs/architecture-review.md`. Open points: `TODO.md`. State of the satellite work and what to do next:
+`docs/handover.md`. Format probes (not built, not checks): `tools/research/`.
 
 ## Relation to the chart generator
 
@@ -57,8 +58,14 @@ A separate repository holds the **Python chart generator** (`build_charts.py`, `
   Header coordinates are authoritative (not filenames). Format and checks: `docs/clipmaps.md`.
 - `src-tauri/src/scenery.rs`: from zoom 11 the SAT tiles get the scenery the clipmaps lack: roads and rail of
   `roads/<Map>.rn4` (`crates/dcs-core/src/rn4.rs`, bands by edge type), buildings of `Scenes/<Map>.scn5`
-  (rotated model footprint, size rule) and single trees (`surfaceDetails/*.ref` species). Forests (`sd5`),
-  runway markings (`onlay.sup4`) are not drawn yet.
+  (rotated model footprint, size rule), single trees (`surfaceDetails/*.ref` species), forests (TRITYPE bit 1024,
+  generated crowns on a world-anchored grid), paved area (bit 32) with runways / taxiways of
+  `AirfieldsTaxiways/*.rn5` clipped to it (runway core 0.7 of the type width, centre line, threshold bars).
+  The ME's own runway materials/markings (`onlay.sup4`) are not read yet. The `towns` overlay is hidden on SAT.
+  Buildings: size rule plus "reaches below ground (box bottom < -0.05 m) or named like a building"
+  (`dcs_charts::extract::building_rx`), so static aircraft, vehicles and ships are not drawn as buildings.
+- Style `dcssat` (*DCS-Satellit*): the same clipmap ground without `scenery.rs`; meant to grow into a
+  DCS-faithful rendering from DCS's own layers (onlay.sup4 materials, model textures), no vector imitations.
 - `src-tauri/src/render.rs`: renders 256 px tiles live. Base styles `landuse`, `memap`, `topo` (hypsometric tint, contours), `chart`: colour from the TRITYPE bits (table in `AGENTS.md`) times hillshade. Overlays: vector layers of the ME map, drawn with tiny-skia.
 - `crates/dcs-core/src/sup5.rs`: reads `map/<Map>.sup5` into layers (roads, rail, water, towns, borders, power, mgrs, lines); per-map corrections from `me_map_layers` in the preset. native down to 0.25 m/px (zoom 15); triangles are rasterised at every zoom, so edges stay sharp.
 - Tiles are served on the custom protocol `tile://localhost/<map>/<layer>/<z>/<x>/<y>.png` (`<layer>` = style or overlay) (`http://tile.localhost/…` on Windows).
@@ -68,12 +75,12 @@ A separate repository holds the **Python chart generator** (`build_charts.py`, `
 
 - Map selection (every terrain with a `surface5`), live terrain tiles in four styles.
 - Additional `satellite` style when supported colour clipmaps exist: default-season ground textures, coarser
-  imagery for coverage gaps, land-use fallback outside imagery; from zoom 11 roads, rail, buildings and single
-  trees on top. Forests and runway materials/markings are still an open task; the existing vector/airfield overlays remain independently toggleable.
+  imagery for coverage gaps, land-use fallback outside imagery; from zoom 11 roads, rail, buildings, trees, forests,
+  pavement, runways and taxiways on top. The ME's exact runway materials/markings are still an open task; the existing vector/airfield overlays remain independently toggleable.
 - Toggleable layers (remembered): ME map layers, place names (`towns.lua`), navaids (`beacons.lua`, without ILS/PRMG).
 - Airfields from `AirfieldsTaxiways/*.rn5` (centre of the runway edges), names and codes from the preset (`presets/<Map>.json`, built into the exe), symbols as on the general map (plus grass strips and heliports); code from zoom 6, name from zoom 9, runway designators from zoom 11. Hover: name, elevation, runways and frequencies; click: info box with chart generation.
 - Search (Ctrl+F): dropdown of every airfield, filtered while typing (name, ICAO code, internal name, place names); jumps there.
-- **Airfield layer** (*Flugplatzgrafik*, as on the charts): runways black (grass green, dashed) from zoom 9, designators and taxiways from 11, buildings from 12, stand numbers at the stand from 13. It comes from the extracted data: when a map is opened, every airfield is extracted once in the background (progress bar with remaining time; `data\<Map>\manifest.json` keeps a stamp of the terrain files, code and preset, a change extracts again), `data\<Map>\overlay.json` holds the drawn geometry.
+- **Airfield layer** (*Flugplatzgrafik*, as on the charts): runways black (grass green, dashed) from zoom 9, designators and taxiways from 11, buildings and stand numbers at the stand from 12 (all higher zooms too; on SAT from zoom 11 only the labels, the tiles draw the pavement). It comes from the extracted data: when a map is opened, every airfield is extracted once in the background (progress bar with remaining time; `data\<Map>\manifest.json` keeps a stamp of the terrain files, code and preset, a change extracts again), `data\<Map>\overlay.json` holds the drawn geometry.
 - Header: second row with the **year of the magnetic variation** (dropdown, preset year on top; stored per map in `config.json`) and the **airfield types** (filter for the whole map: symbols, airfield layer, search, export list; only the types the map has are shown). **⤓ Export …** (right) opens the export window, **Einstellungen**: DCS folder and data folder (noted in `DCS Map Viewer.ini` next to the exe or in `%LOCALAPPDATA%`; existing data can be taken along; the viewer restarts).
 - Charts: after the extraction, every sheet of the map is drawn once in the background (second part of the progress bar; again only for missing or outdated sheets, fingerprints), **without magnetic variation**: cache `cache\<Map>\svg\*.svgz` (gzip), `thumb\` (PNG previews), `reports\fingerprints.json`; names `<name>[_<code>]_<GND|PAR>_P<n>`. No "generate" step: the info box and the export window (several airfields, grouped preview, height adjustable with the grip) show the sheets at once; airfields not drawn yet are moved ahead. The variation of the chosen year is set in when a sheet is shown or exported (GND P1: course numbers, north arrow with MN and `VAR`; PAR: north arrow without variation). *Exportieren …*: the Windows save dialog with PNG (resvg, 2x), SVG, PDF (vector, bookmarks): from the info box one PDF type, from the export window PDF per airfield or in one file (`<Map>_<year>.pdf`, overview page first: the whole map in chart style, made once per map, the airfields of the PDF linked to their pages, tooltip "Name CODE"). Progress dialog with cancel; afterwards a single PDF opens, otherwise the Explorer shows the folder. Saved names: `<name>[_<code>]_<year>_P<n>_<GND|PAR>` (page order).
 - Cursor position as lat/lon and DCS x/z.

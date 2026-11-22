@@ -43,12 +43,14 @@ function setStyle(s) {
   style = s; store.set('style', s);
   if (base) map.removeLayer(base);
   base = L.tileLayer(tileUrl(s), tileOpts(1)).addTo(map);
+  if (map && map._loaded) applyLayers();   // the towns overlay depends on the style (not before the map has a view)
 }
 
 function applyLayers() {
   store.set('layers', [...enabled]);
   OVERLAYS.forEach(([k], i) => {
-    const on = enabled.has(k) && available.includes(k);
+    // the settlement areas would hide the houses of the satellite view
+    const on = enabled.has(k) && available.includes(k) && !(k === 'towns' && (style === 'satellite' || style === 'dcssat'));
     if (on && !overlayLayers[k]) overlayLayers[k] = L.tileLayer(tileUrl(k), tileOpts(10 + i));
     if (overlayLayers[k]) {
       if (on && !map.hasLayer(overlayLayers[k])) overlayLayers[k].addTo(map);
@@ -169,7 +171,7 @@ function updateLabels() {
 }
 
 // airfield layer as on the charts, from the extracted data: runways black (grass green, dashed) from zoom 9,
-// runway designators and taxiways from 11, buildings from 12, stand numbers (at the stand, no placement) from 13
+// runway designators and taxiways from 11, buildings and stand numbers (at the stand, no placement) from 12
 let afVec = null, afCanvas = null;
 function drawAirfields(b, z) {
   if (!afCanvas) afCanvas = L.canvas({ padding: 0.3 });
@@ -179,6 +181,8 @@ function drawAirfields(b, z) {
   const lab = labelLayers.afmap;
   lab.clearLayers();
   const on = enabled.has('afmap');
+  // the satellite tiles draw pavement, runways, taxiways and buildings themselves from zoom 11
+  const satDetail = style === 'satellite' && z >= 11;
   if (!on && !(enabled.has('airfields') && z >= 11)) return;
   const pos = Object.fromEntries(fields.map((a) => [a.name, a]));
   let n = 0;
@@ -186,10 +190,16 @@ function drawAirfields(b, z) {
     const a = pos[name];
     if (a && !kindOk(a)) continue;
     const c = a ? [a.x, a.z] : (o.runways[0] && o.runways[0].a) || (o.stands[0] && [o.stands[0][0], o.stands[0][1]]);
-    if (!c || !b.pad(0.5).contains(c)) continue;
+    if (!c) continue;
+    // whole airfield box, not only its centre: zoomed in, the centre is often outside the view
+    if (!o._bb) {
+      const pts = [c, ...o.runways.flatMap((r) => [r.a, r.b]), ...o.stands.map((s) => [s[0], s[1]]), ...o.taxi.flat()];
+      o._bb = L.latLngBounds(pts).pad(0.1);
+    }
+    if (!b.intersects(o._bb)) continue;
     for (const r of o.runways) {
       const dx = r.b[0] - r.a[0], dz = r.b[1] - r.a[1], L_ = Math.hypot(dx, dz) || 1;
-      if (on && z >= 9) {
+      if (on && z >= 9 && !satDetail) {
         const nx = -dz / L_ * r.w / 2, nz = dx / L_ * r.w / 2;
         const poly = [[r.a[0] + nx, r.a[1] + nz], [r.b[0] + nx, r.b[1] + nz], [r.b[0] - nx, r.b[1] - nz], [r.a[0] - nx, r.a[1] - nz]];
         L.polygon(poly, r.grass ? { renderer: afCanvas, interactive: false, color: '#2f6b1f', weight: 1.2, dashArray: '5,3', fillColor: '#a9cf8a', fillOpacity: 1 }
@@ -205,9 +215,9 @@ function drawAirfields(b, z) {
       }
     }
     if (!on) continue;
-    if (z >= 11) for (const t of o.taxi) L.polyline(t, { renderer: afCanvas, interactive: false, color: '#7a7a7a', weight: 1 }).addTo(afVec);
-    if (z >= 12) for (const bl of o.buildings) L.polygon(bl, { renderer: afCanvas, interactive: false, stroke: false, fillColor: '#000', fillOpacity: 1 }).addTo(afVec);
-    if (z >= 13) {
+    if (z >= 11 && !satDetail) for (const t of o.taxi) L.polyline(t, { renderer: afCanvas, interactive: false, color: '#7a7a7a', weight: 1 }).addTo(afVec);
+    if (z >= 12 && !satDetail) for (const bl of o.buildings) L.polygon(bl, { renderer: afCanvas, interactive: false, stroke: false, fillColor: '#000', fillOpacity: 1 }).addTo(afVec);
+    if (z >= 12) {
       for (const [x, zz, nm] of o.stands) {
         if (!b.contains([x, zz]) || ++n > 2000) continue;
         L.marker([x, zz], { interactive: false, keyboard: false,
@@ -291,6 +301,8 @@ async function openMap(name, view = null) {
   map.on('mousemove', onMove);
   map.on('click', onClick);
   map.on('moveend', updateLabels);
+  const showZoom = () => { $('zoom').textContent = t('map.zoom', { z: map.getZoom() }); };
+  map.on('zoomend', showZoom); showZoom();
   mLayer = L.layerGroup().addTo(map);
   mPts = [];
   available = []; renderLayerPanel();

@@ -56,7 +56,8 @@ impl MapCtx {
     }
 }
 
-fn building_rx() -> &'static Regex {
+/// model names that are buildings (also used by the viewer's satellite scenery)
+pub fn building_rx() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
         Regex::new(concat!(

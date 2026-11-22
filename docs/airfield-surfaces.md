@@ -134,3 +134,51 @@ Options, in order of cost:
 - A reader in `crates/dcs-core` for the airfield overlay and drawing in `src-tauri/src/satellite.rs`
   — deliberately postponed until the geometry, the transform and the material mapping are proven.
 - Committing: nothing of this investigation is committed; commit only on request.
+
+
+## Correction (2026-11-22, Windows session): where the runway surfaces really are
+
+**`onlay.sup4` does not hold the runway surfaces.** It is `RadarPointsOnlay5.1`: 3,861 blocks (category
+`Building`) with the fields `P`, `N` (f32×3), `intensity`, `omni` (f32) and `materialParamsIndex` (u32, all 0
+in the samples); their sizes add up to 591.7 MB of the 591.9 MB data area, i.e. the file is radar reflection
+points. The 3,467 names after the blocks (`asphalt_overlay`, `marking_*`, crossings, `village_*`) are a name
+catalogue, not geometry. The open questions of the `onlay.sup4` section above are therefore moot.
+
+The runway surfaces are blocks of **`surface/<Map>.surface5`**, next to the `Surface5.0 Land` blocks
+(survey of the header, 384 MB): `Runway5.1` (222+ blocks), `RunwayOnlay5.1` (333+), `OnlayMarks5.1`,
+`Splatmap5.1` (roads, rail, beaches, crossings), `Lake5.1`, `River`, `Sea5.1`, `Forest`/`Simple5.1`,
+`SurfaceVaryHouseLod5.1`. As in sup5, a block's field descriptors precede its category name.
+
+First `Runway5.1` block (header offset 3357410), fields:
+
+| Field | fmt / stride | Content (sample) |
+|---|---|---|
+| `baseIndex` | 4 / 4 | vertex indices into the preceding `Land` block (15579, 15580, …) |
+| `parametricUVW` | 2 / 12 | f32×3, values like the block-local positions (1761.8, 110.7, 3609.6) |
+| `parametricTangent`, `parametricBinormal` | 2 / 12 | f32×3 |
+| `borderUV` | (some blocks) | |
+| `materialParamsIndex` | 4 / 4 | per vertex, large values (96471, 96472) → a global material-parameter table, not yet found |
+| `TRI` | 6 / 12 | u32×3, block-local indices |
+
+The materials are listed in `surface/<Map>.tile` (`landscape5::SurfaceTile`): e.g. `RunwayOnlay5.1 Runway`
+with `paletteTexture fabricPalette.tif` (`USE_PALETTE`), the marking textures `airfieldtaxiways.bmp`,
+`rwy_point_*.bmp`, `stand_*.bmp` (in `vfsTextures/TaxiwaysTextures.zip`), and `Splatmap5.1` materials with
+`blendTexture` / `maskTexture` / `normalmapTexture` / `paletteTexture` per crossing or road piece.
+
+Next steps: find the material-parameter table that `materialParamsIndex` points into (texture, UV transform),
+then draw `Runway5.1` / `RunwayOnlay5.1` triangles textured in the `dcssat` style.
+
+### Material-parameter table (found, mapping still open)
+
+At the end of the `surface5` header (GermanyColdWar: count `u32 398387` at 277018554, entries up to B):
+each entry is `u32 kind` (2), `f64[16]` 4×4 matrix (row vectors; rows 0 and 2 hold a 2D scale/rotation of
+about 1/16 m, row 1 `(0, 0, -1, 0)`, row 3 the translation), `f64[6]` zeros, `u32 n` and n string pairs —
+almost always `maxU`, `maxV`, `minU`, `minV` as decimal text. Before the table: texture lists such as
+`!cracksmask` / `!dirtmask` with their `.tif` variants.
+
+`materialParamsIndex` of the `Runway5.1` vertices indexes this table (first block: 96471, 96472). Applying
+the matrix to `parametricUVW` (block-local or with the block translation) does **not** land inside the
+entry's U/V bounds yet: solving for the point that would, gives the right z (≈ 3570–3640) but an x about
+5,600 m off and a footprint far larger than the 0.05 × 0.2 UV box. So either `parametricUVW` is not the
+input of this matrix, or the matrix belongs to a decal frame (cracks / dirt masks) and not to the main
+runway texture. Next: compare entries across one whole runway and check `borderUV` blocks.

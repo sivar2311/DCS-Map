@@ -7,6 +7,9 @@ mod satellite;
 #[allow(dead_code)]
 #[path = "../src/scenery.rs"]
 mod scenery;
+#[allow(dead_code)]
+#[path = "../src/render.rs"]
+mod render;
 
 use std::fs::File;
 use std::io::BufWriter;
@@ -28,6 +31,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sat = satellite::Satellite::open(Path::new(&a[1]));
     if !sat.available() { return Err("no supported clipmaps".into()); }
     let scenery = if std::env::var_os("NO_SCENERY").is_some() { None } else { scenery::Scenery::open(Path::new(&a[1])) };
+    let surface = scenery.as_ref().and_then(|_| {
+        let t = Path::new(&a[1]);
+        let n = t.file_name()?.to_str()?;
+        dcs_core::surface::Surface::open(t.join("surface").join(format!("{n}.surface5")).to_str()?).ok()
+    });
     let indexed = now.elapsed();
     let mut rgb = vec![0; side * side * 4];
     for r in 0..tiles {
@@ -37,7 +45,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut p = sat.render(x1 - 256. * mpp, z0, x1, z0 + 256. * mpp, mpp);
             if let Some(sc) = &scenery {
                 let mut pm = tiny_skia::Pixmap::from_vec(p, tiny_skia::IntSize::from_wh(256, 256).unwrap()).unwrap();
-                sc.draw(&mut pm, x1 - 256. * mpp, z0, x1, z0 + 256. * mpp, mpp);
+                let pave = surface.as_ref().and_then(|sf| render::pavement_path(sf, &[], zoom, tx + c as i64, ty + r as i64));
+                let forest = surface.as_ref().and_then(|sf| render::forest_path(sf, zoom, tx + c as i64, ty + r as i64));
+                sc.draw(&mut pm, pave.as_ref(), forest.as_ref(), x1 - 256. * mpp, z0, x1, z0 + 256. * mpp, mpp);
                 p = pm.take();
             }
             for row in 0..256 {

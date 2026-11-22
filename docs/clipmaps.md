@@ -125,8 +125,15 @@ viewer does the same from zoom 11 (`src-tauri/src/scenery.rs`):
   rail 3.5 m ballast; tunnels not drawn).
 - **Buildings**: every `scn5` instance whose model box is ≥ 2.5 m high, both sides ≥ 2.5 m and ≥ 10 m²,
   drawn as the model box footprint rotated by the instance heading, with roof colour and shadow.
-- **Trees**: instances whose model name is a species of `surfaceDetails/*.ref`. Forest areas come from
-  `surfaceDetails/<Map>.sd5`, which is not read yet.
+- **Trees**: instances whose model name is a species of `surfaceDetails/*.ref`.
+- **Forests**: TRITYPE bit 1024 of `surface5`, a dark canopy base plus generated crowns on a world-anchored,
+  hash-jittered 7 m grid (deterministic, seamless across tiles), clipped to the forest triangles.
+  `surfaceDetails/<Map>.sd5` (the real placement) is not read.
+- **Airfields**: the paved area (bit 32, grass airfields excluded) as concrete; runways and taxiways of
+  `AirfieldsTaxiways/*.rn5` as bands of their type width (`taxiway_10_25m` = 10.25 m) clipped to the pavement.
+  Runway types include the shoulders (EDDH `runway_65m`, 45 m asphalt), so the asphalt core is 0.7 × the type
+  width; white dashed centre line and threshold bars at runway ends (nodes with one runway edge); taxiways
+  with a yellow centre line. The ME's own materials and markings (`onlay.sup4`) are not read yet.
 
 Check against the ME screenshots at EDDH: roads lie on the road beds of the imagery, house rows match.
 `satellite_preview` draws the scenery too (`NO_SCENERY=1` for the bare ground).

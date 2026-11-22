@@ -17,7 +17,9 @@ pub const TILE: usize = 256;
 pub const MAX_ZOOM: u32 = 15;
 pub const TOP_MPP: f64 = 8192.0;
 
-pub const STYLES: [&str; 5] = ["landuse", "memap", "topo", "chart", "satellite"];
+/// `satellite`: DCS ground imagery plus drawn scenery (vector); `dcssat`: DCS ground imagery with only what DCS
+/// itself renders (the faithful variant, grows as more DCS layers are read)
+pub const STYLES: [&str; 6] = ["landuse", "memap", "topo", "chart", "satellite", "dcssat"];
 pub const OVERLAYS: [&str; 8] = dcs_core::sup5::LAYERS;
 
 pub fn mpp(zoom: u32) -> f64 {
@@ -381,4 +383,44 @@ pub fn encode_png(pm: &Pixmap) -> Vec<u8> {
         w.write_image_data(&rgba).unwrap();
     }
     out
+}
+
+/// paved airfield area (TRITYPE bit 32, not on grass airfields) of a tile, in tile pixels: the colour clipmaps show
+/// the airfields as bare soil, the Mission Editor paints the pavement on top
+pub fn pavement_path(s: &Surface, grass: &[[f64; 4]], zoom: u32, tx: i64, ty: i64) -> Option<tiny_skia::Path> {
+    tritype_path(s, grass, 32, zoom, tx, ty)
+}
+
+/// forest area (TRITYPE bit 1024) of a tile, in tile pixels
+pub fn forest_path(s: &Surface, zoom: u32, tx: i64, ty: i64) -> Option<tiny_skia::Path> {
+    tritype_path(s, &[], 1024, zoom, tx, ty)
+}
+
+fn tritype_path(s: &Surface, grass: &[[f64; 4]], bit: u32, zoom: u32, tx: i64, ty: i64) -> Option<tiny_skia::Path> {
+    let (x0, z0, x1, z1, m) = tile_box(zoom, tx, ty);
+    let mut pb = PathBuilder::new();
+    for bl in &s.blocks {
+        if bl.maxx < x0 || bl.minx > x1 || bl.maxz < z0 || bl.minz > z1 {
+            continue;
+        }
+        s.for_each_triangle(bl, |t, p| {
+            if t & bit == 0 {
+                return;
+            }
+            let (cx, cz) = ((p[0][0] + p[1][0] + p[2][0]) / 3., (p[0][2] + p[1][2] + p[2][2]) / 3.);
+            if !grass.is_empty() && grass.iter().any(|g| cx >= g[0] && cx <= g[2] && cz >= g[1] && cz <= g[3]) {
+                return;
+            }
+            let pt = |k: usize| (((p[k][2] - z0) / m) as f32, ((x1 - p[k][0]) / m) as f32);
+            let (a, b, c) = (pt(0), pt(1), pt(2));
+            if a.0.max(b.0).max(c.0) < 0. || a.1.max(b.1).max(c.1) < 0. || a.0.min(b.0).min(c.0) > 256. || a.1.min(b.1).min(c.1) > 256. {
+                return;
+            }
+            pb.move_to(a.0, a.1);
+            pb.line_to(b.0, b.1);
+            pb.line_to(c.0, c.1);
+            pb.close();
+        });
+    }
+    pb.finish()
 }

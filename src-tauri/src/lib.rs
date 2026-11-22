@@ -174,7 +174,7 @@ async fn open_map(name: String, state: tauri::State<'_, AppState>) -> Result<Map
         extent: [e.0, e.1, e.2, e.3],
         max_zoom: render::MAX_ZOOM,
         top_mpp: render::TOP_MPP,
-        styles: render::STYLES.iter().copied().filter(|s| *s != "satellite" || md.satellite().available()).collect(),
+        styles: render::STYLES.iter().copied().filter(|s| !matches!(*s, "satellite" | "dcssat") || md.satellite().available()).collect(),
         projection: md.projection.clone(),
     })
 }
@@ -832,7 +832,7 @@ fn tile_response(state: &AppState, path: &str) -> tauri::http::Response<Vec<u8>>
     if z > render::MAX_ZOOM { return bad(400); }
     let Ok(md) = load(state, name) else { return bad(404) };
     let t = std::time::Instant::now();
-    let (pm, triangles) = if layer == "satellite" {
+    let (pm, triangles) = if layer == "satellite" || layer == "dcssat" {
         let (x0, z0, x1, z1, m) = render::tile_box(z, x, y);
         let mut pixels = md.satellite().render(x0, z0, x1, z1, m);
         let mut triangles = 0;
@@ -845,9 +845,11 @@ fn tile_response(state: &AppState, path: &str) -> tauri::http::Response<Vec<u8>>
         }
         let mut pm = tiny_skia::Pixmap::new(256, 256).unwrap();
         pm.data_mut().copy_from_slice(&pixels);
-        if m <= scenery::MAX_MPP {
+        if layer == "satellite" && m <= scenery::MAX_MPP {
             if let Some(sc) = md.scenery() {
-                sc.draw(&mut pm, x0, z0, x1, z1, m);
+                let pave = render::pavement_path(&md.surface, &md.grass, z, x, y);
+                let forest = render::forest_path(&md.surface, z, x, y);
+                sc.draw(&mut pm, pave.as_ref(), forest.as_ref(), x0, z0, x1, z1, m);
             }
         }
         (pm, triangles)

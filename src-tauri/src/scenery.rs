@@ -3,8 +3,9 @@
 //! The colour clipmaps contain the bare ground only (the finer 1 m patches carry no houses at all), the Mission
 //! Editor draws the scene objects on top. Generic rules from the model bounding box, no per-model tables:
 //! - tree: the model name is a tree species of `surfaceDetails/*.ref` → round crown
-//! - building: at least 2.5 m high, both sides at least 2.5 m, 10 m² → rotated footprint, roof colour, shadow
-//! Lights, fences, poles, vehicles and other small objects fail the size rule.
+//! - building: at least 2.5 m high, both sides at least 2.5 m, 10 m², reaching below ground or named like a
+//!   building (chart rule) → rotated footprint, roof colour, shadow
+//! Lights, fences, poles and small objects fail the size rule; aircraft, vehicles and ships stand on the ground.
 
 use dcs_core::rn4::Network;
 use dcs_core::scn5::Scene;
@@ -15,6 +16,8 @@ use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 pub struct Scenery {
     scene: Scene,
     roads: Option<Network>,
+    /// runway and taxiway edges of `AirfieldsTaxiways/*.rn5`
+    paths: Vec<AfEdge>,
     /// model index -> kind
     kinds: Vec<Kind>,
 }
@@ -47,6 +50,7 @@ impl Scenery {
         let name = terrain.file_name()?.to_str()?;
         let scene = Scene::open(&terrain.join("Scenes").join(format!("{name}.scn5"))).ok()?;
         let trees = tree_species(terrain);
+        let excl = regex::Regex::new("fence|wall|barrier|car_shader|telebridge").unwrap();
         let kinds = scene
             .names
             .iter()
@@ -61,20 +65,46 @@ impl Scenery {
                 }
                 let Some(b) = scene.bbox.get(i) else { return Kind::None };
                 let (w, h, d) = (b[3] - b[0], b[4] - b[1], b[5] - b[2]);
-                if h >= 2.5 && w >= 2.5 && d >= 2.5 && w * d >= 10.0 { Kind::Building } else { Kind::None }
+                if !(h >= 2.5 && w >= 2.5 && d >= 2.5 && w * d >= 10.0) || excl.is_match(&n) {
+                    return Kind::None;
+                }
+                // a model standing on the ground (box bottom at 0) is an object, not a building: aircraft,
+                // vehicles, ships, cranes; buildings reach below ground. Such a model is a building only by its
+                // name (the chart generator's building rule)
+                let on_ground = b[1] > -0.05;
+                if !on_ground || dcs_charts::extract::building_rx().is_match(&n) { Kind::Building } else { Kind::None }
             })
             .collect();
         let roads = dcs_core::rn4::read(&terrain.join("roads").join(format!("{name}.rn4"))).ok();
-        Some(Scenery { scene, roads, kinds })
+        let paths = airfield_edges(terrain);
+        Some(Scenery { scene, roads, paths, kinds })
     }
 
     /// draw onto a tile covering (x0 south, z0 west, x1 north, z1 east) at m metres per pixel
-    pub fn draw(&self, pm: &mut Pixmap, x0: f64, z0: f64, x1: f64, z1: f64, m: f64) {
+    /// `pavement`: paved airfield area of the tile (surface5), filled as concrete; runway and taxiway colours and
+    /// markings are kept inside it (the rn5 type widths include the shoulders)
+    /// `forest`: forest area of the tile (surface5 bit 1024), filled with a canopy of generated crowns
+    pub fn draw(&self, pm: &mut Pixmap, pavement: Option<&tiny_skia::Path>, forest: Option<&tiny_skia::Path>, x0: f64, z0: f64, x1: f64, z1: f64, m: f64) {
         if m > MAX_MPP {
             return;
         }
+        if let Some(f) = forest {
+            draw_forest(pm, f, z0, x1, m);
+        }
+        let mut mask = None;
+        if let Some(p) = pavement {
+            let mut paint = Paint::default();
+            paint.set_color_rgba8(150, 150, 146, 255);
+            pm.fill_path(p, &paint, FillRule::Winding, Transform::identity(), None);
+            let mut mk = tiny_skia::Mask::new(pm.width(), pm.height()).unwrap();
+            mk.fill_path(p, FillRule::Winding, true, Transform::identity());
+            mask = Some(mk);
+        }
         if let Some(r) = &self.roads {
             draw_roads(pm, r, x0, z0, x1, z1, m);
+        }
+        if let Some(mk) = &mask {
+            draw_airfields(pm, mk, &self.paths, x0, z0, x1, z1, m);
         }
         let pad = 40.0;
         let items = self.scene.query_idx(x0 - pad, z0 - pad, x1 + pad, z1 + pad);
@@ -224,6 +254,194 @@ fn draw_roads(pm: &mut Pixmap, net: &Network, x0: f64, z0: f64, x1: f64, z1: f64
             };
             paint.set_color_rgba8(225, 225, 215, 200);
             pm.stroke_path(p, &paint, &st, Transform::identity(), None);
+        }
+    }
+}
+
+pub struct AfEdge {
+    runway: bool,
+    /// paved width from the edge type name (`taxiway_10_25m` = 10.25 m)
+    width: f64,
+    pts: Vec<(f64, f64)>,
+    /// the first / last point ends the runway (no other runway edge there): threshold markings
+    ends: [bool; 2],
+    bbox: [f64; 4],
+}
+
+fn type_width(kind: &str) -> Option<f64> {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let c = RE.get_or_init(|| regex::Regex::new(r"^(?:runway|taxiway)_(\d+)(?:_(\d+))?m").unwrap()).captures(kind)?;
+    let a: f64 = c[1].parse().ok()?;
+    Some(match c.get(2) {
+        Some(f) => format!("{a}.{}", f.as_str()).parse().ok()?,
+        None => a,
+    })
+}
+
+fn airfield_edges(terrain: &Path) -> Vec<AfEdge> {
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir(terrain.join("AirfieldsTaxiways")) else { return out };
+    let mut files: Vec<_> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("rn5"))).collect();
+    files.sort();
+    for f in files {
+        let Some(net) = dcs_core::rn5::read(&f, 0.0, 0.0, 1e9) else { continue };
+        let mut deg: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
+        for e in net.edges.iter().filter(|e| e.kind.starts_with("runway")) {
+            *deg.entry(e.node_a).or_default() += 1;
+            *deg.entry(e.node_b).or_default() += 1;
+        }
+        for e in &net.edges {
+            let Some(width) = type_width(&e.kind) else { continue };
+            let runway = e.kind.starts_with("runway");
+            let pts: Vec<(f64, f64)> = e.pts.iter().map(|p| (p.0, p.1)).collect();
+            if pts.len() < 2 {
+                continue;
+            }
+            let mut bbox = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+            for &(x, z) in &pts {
+                bbox = [bbox[0].min(x), bbox[1].min(z), bbox[2].max(x), bbox[3].max(z)];
+            }
+            let ends = [runway && deg.get(&e.node_a) == Some(&1), runway && deg.get(&e.node_b) == Some(&1)];
+            out.push(AfEdge { runway, width, pts, ends, bbox });
+        }
+    }
+    out
+}
+
+/// taxiways (concrete, yellow centre line) under runways (asphalt, white centre line, threshold bars), inside the pavement
+fn draw_airfields(pm: &mut Pixmap, mask: &tiny_skia::Mask, edges: &[AfEdge], x0: f64, z0: f64, x1: f64, z1: f64, m: f64) {
+    let px = |x: f64, z: f64| (((z - z0) / m) as f32, ((x1 - x) / m) as f32);
+    let vis: Vec<&AfEdge> = edges
+        .iter()
+        .filter(|e| { let p = e.width; e.bbox[2] + p >= x0 && e.bbox[0] - p <= x1 && e.bbox[3] + p >= z0 && e.bbox[1] - p <= z1 })
+        .collect();
+    if vis.is_empty() {
+        return;
+    }
+    let mut paint = Paint::default();
+    paint.anti_alias = true;
+    let line = |pts: &[(f64, f64)]| {
+        let mut pb = PathBuilder::new();
+        for (j, &(x, z)) in pts.iter().enumerate() {
+            let (a, b) = px(x, z);
+            if j == 0 { pb.move_to(a, b) } else { pb.line_to(a, b) }
+        }
+        pb.finish()
+    };
+    let band = |w: f64, cap: tiny_skia::LineCap| Stroke { width: (w / m).max(1.0) as f32, line_cap: cap, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
+    for runway in [false, true] {
+        for e in vis.iter().filter(|e| e.runway == runway) {
+            let Some(p) = line(&e.pts) else { continue };
+            let c = if runway { [66, 68, 72] } else { [128, 128, 124] };
+            paint.set_color_rgba8(c[0], c[1], c[2], 255);
+            // runway types include the shoulders (EDDH: runway_65m, 45 m asphalt): core 0.7 of the type width
+            let w = if runway { e.width * 0.7 } else { e.width };
+            pm.stroke_path(&p, &paint, &band(w, if runway { tiny_skia::LineCap::Butt } else { tiny_skia::LineCap::Round }), Transform::identity(), Some(mask));
+        }
+        for e in vis.iter().filter(|e| e.runway == runway) {
+            if m > 2.0 {
+                continue;
+            }
+            let Some(p) = line(&e.pts) else { continue };
+            let thin = |w: f64| Stroke { width: (w / m).max(0.6) as f32, ..Default::default() };
+            if !runway {
+                paint.set_color_rgba8(214, 176, 40, 230);
+                pm.stroke_path(&p, &paint, &thin(0.3), Transform::identity(), Some(mask));
+                continue;
+            }
+            paint.set_color_rgba8(232, 232, 228, 240);
+            let mut st = thin(0.9);
+            st.dash = tiny_skia::StrokeDash::new(vec![(30.0 / m) as f32, (20.0 / m) as f32], 0.0);
+            pm.stroke_path(&p, &paint, &st, Transform::identity(), Some(mask));
+            // threshold bars: 8 stripes 30 m long, starting 6 m inside the runway end
+            for (k, end) in e.ends.iter().enumerate() {
+                if !end {
+                    continue;
+                }
+                let (a, b) = if k == 0 { (e.pts[0], e.pts[1]) } else { (e.pts[e.pts.len() - 1], e.pts[e.pts.len() - 2]) };
+                let (dx, dz) = (b.0 - a.0, b.1 - a.1);
+                let l = (dx * dx + dz * dz).sqrt().max(1e-9);
+                let (ux, uz, nx, nz) = (dx / l, dz / l, -dz / l, dx / l);
+                let half = e.width * 0.35 - 3.0;
+                let n = 8;
+                let step = 2.0 * half / (2 * n) as f64;
+                let mut pb = PathBuilder::new();
+                for i in 0..n {
+                    let s0 = -half + step * (2 * i) as f64 + step * 0.5;
+                    let s1 = s0 + step;
+                    let corner = |t: f64, s: f64| px(a.0 + ux * t + nx * s, a.1 + uz * t + nz * s);
+                    let c = [corner(6.0, s0), corner(36.0, s0), corner(36.0, s1), corner(6.0, s1)];
+                    pb.move_to(c[0].0, c[0].1);
+                    for q in &c[1..] {
+                        pb.line_to(q.0, q.1);
+                    }
+                    pb.close();
+                }
+                if let Some(path) = pb.finish() {
+                    pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), Some(mask));
+                }
+            }
+        }
+    }
+}
+
+fn hash2(a: i64, b: i64) -> u64 {
+    let mut h = (a as u64).wrapping_mul(0x9E3779B97F4A7C15) ^ (b as u64).wrapping_mul(0xC2B2AE3D27D4EB4F);
+    h ^= h >> 29;
+    h = h.wrapping_mul(0xBF58476D1CE4E5B9);
+    h ^ (h >> 32)
+}
+
+/// forest: dark canopy base, then crowns on a world-anchored jittered 7 m grid (deterministic, seamless across
+/// tiles) in shadow / crown / highlight passes, all clipped to the forest area
+fn draw_forest(pm: &mut Pixmap, area: &tiny_skia::Path, z0: f64, x1: f64, m: f64) {
+    let mut mask = tiny_skia::Mask::new(pm.width(), pm.height()).unwrap();
+    mask.fill_path(area, FillRule::Winding, true, Transform::identity());
+    let mut paint = Paint::default();
+    paint.anti_alias = true;
+    paint.set_color_rgba8(40, 60, 32, 200);
+    pm.fill_path(area, &paint, FillRule::Winding, Transform::identity(), None);
+    if m > 2.0 {
+        return;
+    }
+    const G: f64 = 7.0;
+    let (z1, xs) = (z0 + 256.0 * m, x1 - 256.0 * m);
+    let (i0, i1) = (((xs - 8.0) / G).floor() as i64, ((x1 + 8.0) / G).ceil() as i64);
+    let (j0, j1) = (((z0 - 8.0) / G).floor() as i64, ((z1 + 8.0) / G).ceil() as i64);
+    let mut crowns = Vec::new();
+    for i in i0..=i1 {
+        for j in j0..=j1 {
+            let h = hash2(i, j);
+            let fx = (h & 0xFFFF) as f64 / 65535.0;
+            let fz = ((h >> 16) & 0xFFFF) as f64 / 65535.0;
+            let r = 2.6 + ((h >> 32) & 0xFF) as f64 / 255.0 * 2.2;
+            let shade = ((h >> 40) & 0xFF) as u8;
+            crowns.push(((i as f64 + fx) * G, (j as f64 + fz) * G, r, shade));
+        }
+    }
+    let px = |x: f64, z: f64| (((z - z0) / m) as f32, ((x1 - x) / m) as f32);
+    for pass in 0..3 {
+        let mut by_shade: [PathBuilder; 3] = [PathBuilder::new(), PathBuilder::new(), PathBuilder::new()];
+        for &(x, z, r, sh) in &crowns {
+            let (dx, dz, rr) = match pass {
+                0 => (-r * 0.4, r * 0.4, r),
+                1 => (0.0, 0.0, r),
+                _ => (r * 0.3, -r * 0.3, r * 0.45),
+            };
+            let (a, b) = px(x + dx, z + dz);
+            by_shade[(sh % 3) as usize].push_circle(a, b, (rr / m) as f32);
+        }
+        for (k, pb) in by_shade.into_iter().enumerate() {
+            let Some(p) = pb.finish() else { continue };
+            let c: [u8; 4] = match (pass, k) {
+                (0, _) => [18, 28, 14, 90],
+                (1, 0) => [46, 70, 36, 255],
+                (1, 1) => [56, 80, 40, 255],
+                (1, _) => [40, 62, 34, 255],
+                (_, _) => [86, 110, 60, 110],
+            };
+            paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
+            pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), Some(&mask));
         }
     }
 }
