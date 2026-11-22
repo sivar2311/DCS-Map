@@ -17,7 +17,7 @@ pub const TILE: usize = 256;
 pub const MAX_ZOOM: u32 = 15;
 pub const TOP_MPP: f64 = 8192.0;
 
-pub const STYLES: [&str; 4] = ["landuse", "memap", "topo", "chart"];
+pub const STYLES: [&str; 5] = ["landuse", "memap", "topo", "chart", "satellite"];
 pub const OVERLAYS: [&str; 8] = dcs_core::sup5::LAYERS;
 
 pub fn mpp(zoom: u32) -> f64 {
@@ -25,7 +25,7 @@ pub fn mpp(zoom: u32) -> f64 {
 }
 
 /// tile box in world metres: (x0 south, z0 west, x1 north, z1 east)
-fn tile_box(zoom: u32, tx: i64, ty: i64) -> (f64, f64, f64, f64, f64) {
+pub fn tile_box(zoom: u32, tx: i64, ty: i64) -> (f64, f64, f64, f64, f64) {
     let m = mpp(zoom);
     let z0 = tx as f64 * TILE as f64 * m;
     let x1 = -(ty as f64) * TILE as f64 * m;

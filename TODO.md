@@ -11,3 +11,8 @@
 - [ ] Thumbnails are SVGs (0.6-5 MB): if scrolling stutters, write small preview PNGs when drawing.
 - [ ] Compare the SVG display in the viewer with the saved resvg PNG on a few sheets.
 - [ ] Placeholder for missing codes (`XXXX` or `----`), name and licence of the viewer: owner decisions.
+- [ ] **SAT additional surfaces**: identify the Mission Editor's detailed runway materials/markings and other
+      surface layers (including water), beyond the colour clipmap ground layer. Hamburg airport coordinates
+      visually confirmed by the owner; streets/roof patterns occur in the reconstructed city texture,
+      while the airport's finished pavement is absent. Format findings: `docs/clipmaps.md`.
+- [ ] **SAT seasons**: default-season directories only for now; add explicit season selection later.

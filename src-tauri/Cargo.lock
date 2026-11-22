@@ -641,6 +641,7 @@ dependencies = [
 name = "dcs-core"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "memchr",
  "memmap2",
  "regex",

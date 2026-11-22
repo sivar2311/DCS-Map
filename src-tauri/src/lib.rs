@@ -7,6 +7,7 @@ mod extract_bg;
 mod home;
 mod overview;
 mod render;
+mod satellite;
 mod sheets;
 
 use dcs_core::{projection, rn5, sup5, surface};
@@ -25,11 +26,16 @@ struct MapData {
     projection: Option<Projection>,
     /// Mission Editor vector map, read on first use
     layers: OnceLock<HashMap<&'static str, sup5::Layer>>,
+    satellite: OnceLock<satellite::Satellite>,
     /// boxes (min x, min z, max x, max z) of airfields the chart generator classified as grass
     grass: Vec<[f64; 4]>,
 }
 
 impl MapData {
+    fn satellite(&self) -> &satellite::Satellite {
+        self.satellite.get_or_init(|| satellite::Satellite::open(&self.dir))
+    }
+
     fn layers(&self) -> &HashMap<&'static str, sup5::Layer> {
         self.layers.get_or_init(|| {
             let name = self.dir.file_name().unwrap().to_string_lossy().to_string();
@@ -117,7 +123,7 @@ fn load(state: &AppState, name: &str) -> Result<Arc<MapData>, String> {
     let surface = Surface::open(path.to_str().unwrap()).map_err(|e| format!("{}: {e}", path.display()))?;
     let projection = Projection::fit(&projection::beacon_samples(dir.to_str().unwrap()));
     let grass = grass_boxes(name);
-    let md = Arc::new(MapData { dir, surface, projection, layers: OnceLock::new(), grass });
+    let md = Arc::new(MapData { dir, surface, projection, layers: OnceLock::new(), satellite: OnceLock::new(), grass });
     state.maps.lock().unwrap().insert(name.to_string(), md.clone());
     Ok(md)
 }
@@ -161,7 +167,7 @@ async fn open_map(name: String, state: tauri::State<'_, AppState>) -> Result<Map
         extent: [e.0, e.1, e.2, e.3],
         max_zoom: render::MAX_ZOOM,
         top_mpp: render::TOP_MPP,
-        styles: render::STYLES.to_vec(),
+        styles: render::STYLES.iter().copied().filter(|s| *s != "satellite" || md.satellite().available()).collect(),
         projection: md.projection.clone(),
     })
 }
@@ -816,9 +822,24 @@ fn tile_response(state: &AppState, path: &str) -> tauri::http::Response<Vec<u8>>
     ) else {
         return bad(400);
     };
+    if z > render::MAX_ZOOM { return bad(400); }
     let Ok(md) = load(state, name) else { return bad(404) };
     let t = std::time::Instant::now();
-    let (pm, triangles) = if render::STYLES.contains(&layer) {
+    let (pm, triangles) = if layer == "satellite" {
+        let (x0, z0, x1, z1, m) = render::tile_box(z, x, y);
+        let mut pixels = md.satellite().render(x0, z0, x1, z1, m);
+        let mut triangles = 0;
+        if pixels.chunks_exact(4).any(|p| p[3] == 0) {
+            let (fallback, st) = render::render_tile(&md.surface, &md.grass, "landuse", z, x, y);
+            triangles = st.triangles;
+            for (p, f) in pixels.chunks_exact_mut(4).zip(fallback.data().chunks_exact(4)) {
+                if p[3] == 0 { p.copy_from_slice(f); }
+            }
+        }
+        let mut pm = tiny_skia::Pixmap::new(256, 256).unwrap();
+        pm.data_mut().copy_from_slice(&pixels);
+        (pm, triangles)
+    } else if render::STYLES.contains(&layer) {
         let (pm, st) = render::render_tile(&md.surface, &md.grass, layer, z, x, y);
         (pm, st.triangles)
     } else if render::OVERLAYS.contains(&layer) {

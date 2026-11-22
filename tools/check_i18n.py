@@ -16,7 +16,7 @@ BUILT = {
     'layer': ['water', 'towns', 'power', 'rail', 'roads', 'borders', 'mgrs', 'lines', 'afmap', 'airfields', 'placenames', 'navaids'],
     'kind': ['civil', 'military', 'airfield', 'road', 'grass', 'heli'],
     'kindname': ['civil', 'military', 'airfield', 'road', 'grass', 'heli'],
-    'style': ['landuse', 'memap', 'topo', 'chart'],
+    'style': ['landuse', 'memap', 'topo', 'chart', 'satellite'],
 }
 
 

@@ -2,6 +2,7 @@
 //! Ports of the Python readers in extract/ (see AGENTS.md, "DCS file formats" and docs/rust-port-plan.md, phase 1).
 //! Shared by the map viewer and, later, the Rust chart generator. The DCS installation is never written.
 
+pub mod clipmap;
 pub mod lua;
 pub mod magvar;
 pub mod projection;

@@ -13,6 +13,11 @@ and no extra tools, and it changes nothing in DCS. DCS does not need to be runni
 **Browse the maps**
 - Every installed terrain, in four looks: land use, Mission Editor map, topographic map with contour lines, and
   chart style.
+- **Satellite** view for terrains with supported colour clipmaps: DCS's own ground textures, selected by zoom,
+  with coarser imagery filling gaps and land use where no imagery is available. Streets and roof patterns may
+  already be part of the texture; detailed runway surfaces, markings, water effects and 3D buildings are separate
+  DCS layers and are not included. The default-season textures are used. Existing overlays can be toggled on top;
+  turn off the water, road and airfield graphics layers to inspect the ground texture itself.
 - Layers you can switch on and off: roads, railways, water, borders, power lines, MGRS grid, place names, navaids.
 - The airfields as symbols, as on a general map. Closer in, the airfield itself appears: runways with their
   designators, taxiways, buildings and the parking stand numbers.
@@ -57,7 +62,7 @@ dcs-map-viewer.exe --map GermanyColdWar --ll 53.630,9.988 --zoom 12 --style mema
 | `--map` | terrain folder name |
 | `--ll <lat>,<lon>` or `--center <x>,<z>` | map centre (latitude/longitude or DCS coordinates in metres) |
 | `--zoom <n>` | zoom level, 0 = 8192 m/px … 15 = 0.25 m/px |
-| `--style` | `landuse`, `memap`, `topo`, `chart` |
+| `--style` | `landuse`, `memap`, `topo`, `chart`, `satellite` (when available) |
 | `--layers` | comma list: `water`, `towns`, `power`, `rail`, `roads`, `borders`, `mgrs`, `lines`, `placenames`, `navaids` |
 
 ## Running on Ubuntu

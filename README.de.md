@@ -13,6 +13,12 @@ DCS-Mission und keine zusätzlichen Programme und ändert nichts an DCS. DCS mus
 **Karten ansehen**
 - Jede installierte Map in vier Ansichten: Landnutzung, Karte des Missionseditors, topografische Karte mit
   Höhenlinien und Kartenstil.
+- **Satellitenansicht** für Terrains mit unterstützten Farb-Clipmaps: DCS-eigene Bodentexturen, passend zur
+  Zoomstufe. Gröbere Texturen füllen Abdeckungslücken; ohne Bilddaten erscheint die Landnutzung. Straßen und
+  Dachmuster können bereits Teil der Textur sein; detaillierte Pistenbeläge, Markierungen, Wassereffekte und
+  3D-Gebäude sind zusätzliche DCS-Ebenen und nicht enthalten. Verwendet werden die Texturen der Standardjahreszeit.
+  Die vorhandenen Overlays lassen sich darüberlegen; zum Prüfen der reinen Bodentextur die Gewässer-, Straßen-
+  und Flugplatzgrafik-Ebenen ausschalten.
 - Ebenen zum Ein- und Ausschalten: Straßen, Bahnlinien, Gewässer, Grenzen, Stromleitungen, MGRS-Gitter,
   Ortsnamen, Funkfeuer.
 - Die Flugplätze als Symbole wie auf einer Übersichtskarte. Beim Hineinzoomen erscheint der Flugplatz selbst:
@@ -59,7 +65,7 @@ dcs-map-viewer.exe --map GermanyColdWar --ll 53.630,9.988 --zoom 12 --style mema
 | `--map` | Name des Terrain-Ordners |
 | `--ll <lat>,<lon>` oder `--center <x>,<z>` | Kartenmitte (Breite/Länge oder DCS-Koordinaten in Metern) |
 | `--zoom <n>` | Zoomstufe, 0 = 8192 m/px … 15 = 0,25 m/px |
-| `--style` | `landuse`, `memap`, `topo`, `chart` |
+| `--style` | `landuse`, `memap`, `topo`, `chart`, `satellite` (wenn verfügbar) |
 | `--layers` | Liste mit Kommas: `water`, `towns`, `power`, `rail`, `roads`, `borders`, `mgrs`, `lines`, `placenames`, `navaids` |
 
 ## Unter Ubuntu starten

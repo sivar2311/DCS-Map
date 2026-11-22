@@ -52,6 +52,9 @@ A separate repository holds the **Python chart generator** (`build_charts.py`, `
 
 - `crates/dcs-core/src/surface.rs`: reads the ground mesh `surface/<Map>.surface5`.
 - `crates/dcs-core/src/projection.rs`: DCS grid ↔ lat/lon, fitted on `beacons.lua`.
+- `crates/dcs-core/src/clipmap.rs` reads the colour clipmap mip rasters and BC3 blocks; `src-tauri/src/satellite.rs`
+  serves the SAT ground imagery with a bounded decoded-tile cache, mip selection and sparse-coverage fallback.
+  Header coordinates are authoritative (not filenames). Format and checks: `docs/clipmaps.md`.
 - `src-tauri/src/render.rs`: renders 256 px tiles live. Base styles `landuse`, `memap`, `topo` (hypsometric tint, contours), `chart`: colour from the TRITYPE bits (table in `AGENTS.md`) times hillshade. Overlays: vector layers of the ME map, drawn with tiny-skia.
 - `crates/dcs-core/src/sup5.rs`: reads `map/<Map>.sup5` into layers (roads, rail, water, towns, borders, power, mgrs, lines); per-map corrections from `me_map_layers` in the preset. native down to 0.25 m/px (zoom 15); triangles are rasterised at every zoom, so edges stay sharp.
 - Tiles are served on the custom protocol `tile://localhost/<map>/<layer>/<z>/<x>/<y>.png` (`<layer>` = style or overlay) (`http://tile.localhost/…` on Windows).
@@ -60,6 +63,9 @@ A separate repository holds the **Python chart generator** (`build_charts.py`, `
 ## Feature details (implementation)
 
 - Map selection (every terrain with a `surface5`), live terrain tiles in four styles.
+- Additional `satellite` style when supported colour clipmaps exist: default-season ground textures, coarser
+  imagery for coverage gaps, land-use fallback outside imagery. Extra DCS surface materials/markings are still
+  an open task; the existing vector/airfield overlays remain independently toggleable.
 - Toggleable layers (remembered): ME map layers, place names (`towns.lua`), navaids (`beacons.lua`, without ILS/PRMG).
 - Airfields from `AirfieldsTaxiways/*.rn5` (centre of the runway edges), names and codes from the preset (`presets/<Map>.json`, built into the exe), symbols as on the general map (plus grass strips and heliports); code from zoom 6, name from zoom 9, runway designators from zoom 11. Hover: name, elevation, runways and frequencies; click: info box with chart generation.
 - Search (Ctrl+F): dropdown of every airfield, filtered while typing (name, ICAO code, internal name, place names); jumps there.
