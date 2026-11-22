@@ -1,6 +1,7 @@
 // DCS Map Viewer frontend: Leaflet on a simple CRS in DCS metres (lat = x north, lng = z east).
 const { invoke } = window.__TAURI__.core;
-const TILE_BASE = navigator.userAgent.includes('Windows') ? 'http://tile.localhost' : 'tile://localhost';
+const IS_WINDOWS = navigator.userAgent.includes('Windows');
+const TILE_BASE = IS_WINDOWS ? 'http://tile.localhost' : 'tile://localhost';
 
 const $ = (id) => document.getElementById(id);
 let map, base, info, measuring = false, mPts = [], mLayer;
@@ -58,7 +59,7 @@ function applyLayers() {
 }
 
 // texts: kind.<key> (filter), kindname.<key> (info box)
-const KINDS = ['civil', 'military', 'soviet', 'airfield', 'road', 'grass', 'heli'].map((k) => [k]);
+const KINDS = ['civil', 'military', 'airfield', 'road', 'grass', 'heli'].map((k) => [k]);
 let kindsOn = new Set(store.get('kinds', KINDS.map((k) => k[0])));
 const kindOk = (a) => kindsOn.has(a.kind);
 
@@ -85,9 +86,12 @@ function renderSubbar() {
     bindYear(bar, () => runHooks(hooks.year));
   }
   const k = bar.querySelector('.kinds');
-  k.innerHTML = KINDS.map(([kk]) => {
-    const c = fields.filter((a) => a.kind === kk).length;
-    return `<label class="${c ? '' : 'na'}"><input type="checkbox" data-kind="${kk}" ${kindsOn.has(kk) ? 'checked' : ''} ${c ? '' : 'disabled'}> ${t(`kind.${kk}`)} <small>${c}</small></label>`;
+  // only the types this map has (kinds missing from its preset, e.g. no 'road', are not shown at all)
+  const counts = new Map();
+  for (const a of fields) counts.set(a.kind, (counts.get(a.kind) || 0) + 1);
+  k.innerHTML = KINDS.filter(([kk]) => counts.has(kk)).map(([kk]) => {
+    const c = counts.get(kk);
+    return `<label><input type="checkbox" data-kind="${kk}" ${kindsOn.has(kk) ? 'checked' : ''}> ${t(`kind.${kk}`)} <small>${c}</small></label>`;
   }).join('');
   k.querySelectorAll('input[data-kind]').forEach((cb) => {
     cb.onchange = () => {
@@ -123,7 +127,7 @@ function updateLabels() {
     if (afBoxes.some((c) => r[0] < c[2] && c[0] < r[2] && r[1] < c[3] && c[1] < r[3])) return false;
     afBoxes.push(r); return true;
   };
-  const order = { civil: 0, military: 1, soviet: 2, airfield: 3, road: 4, grass: 5, heli: 6 };
+  const order = { civil: 0, military: 1, airfield: 2, road: 3, grass: 4, heli: 5 };
   show('airfields', 0, fields.filter(kindOk).sort((a, c) => order[a.kind] - order[c.kind]), (a) => {
     let text = z >= 9 ? `${a.name}${a.code ? ' ' + a.code : ''}` : z >= 6 ? (a.code || a.name) : '';
     if (text && !afFree(a, text.length * 6.6)) text = '';
@@ -571,6 +575,10 @@ async function saveCharts(sheets, out) {
   const several = new Set(sheets.map(afKey)).size > 1;
   let kind = store.get('save-kind', 'png');
   if (!several && kind === 'pdf_all') kind = 'pdf_each';     // one airfield: a single PDF type
+  if (!IS_WINDOWS) {
+    kind = await chooseSaveKind(kind, several);
+    if (!kind) return;
+  }
   const file = kind === 'pdf_all' ? `${info.name}_${curYear}.pdf`
     : kind.startsWith('pdf') ? `${afKey(sheets[0])}_${curYear}.pdf` : `${exportName(sheets[0], curYear)}.${kind}`;
   let picked;
@@ -609,6 +617,26 @@ async function saveCharts(sheets, out) {
 }
 let saveSink = null;
 window.__TAURI__.event.listen('save-progress', (e) => { if (saveSink) saveSink(e.payload); });
+
+function chooseSaveKind(kind, several) {
+  return new Promise((resolve) => {
+    const p = $('save-confirm');
+    p.innerHTML = `<div class="box"><div class="head"><b>${t('dialog.save_as')}</b></div>
+      <select aria-label="${esc(t('dialog.save_format'))}"><option value="png">PNG</option><option value="svg">SVG</option>
+      <option value="pdf_each">${several ? t('dialog.pdf_each') : 'PDF'}</option>
+      ${several ? `<option value="pdf_all">${t('dialog.pdf_all')}</option>` : ''}</select>
+      <div class="go"><button class="cancel">${t('ui.cancel')}</button><button class="ok">${t('dialog.save_as')}</button></div></div>`;
+    const select = p.querySelector('select');
+    select.value = kind;
+    p.classList.add('open');
+    const done = (v) => { p.classList.remove('open'); document.removeEventListener('keydown', key, true); resolve(v); };
+    const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } };
+    document.addEventListener('keydown', key, true);
+    p.querySelector('.cancel').onclick = () => done(null);
+    p.querySelector('.ok').onclick = () => done(select.value);
+    select.focus();
+  });
+}
 
 function confirmSave(plan, dir) {
   return new Promise((resolve) => {

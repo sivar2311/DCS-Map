@@ -62,7 +62,25 @@ dcs-map-viewer.exe --map GermanyColdWar --ll 53.630,9.988 --zoom 12 --style mema
 | `--style` | `landuse`, `memap`, `topo`, `chart` |
 | `--layers` | Liste mit Kommas: `water`, `towns`, `power`, `rail`, `roads`, `borders`, `mgrs`, `lines`, `placenames`, `navaids` |
 
-## Aus dem Quellcode bauen
+## Unter Ubuntu starten
+
+Der native Linux-Viewer liest die Windows-DCS-Installation direkt. Unter WSL wird
+`/mnt/c/Programme/DCS World` automatisch gesucht; andere Pfade lassen sich in den *Einstellungen* angeben.
+Die DCS-Installation bleibt unverändert. Daten landen standardmäßig in `$XDG_DATA_HOME/dcs-map-viewer`
+bzw. `~/.local/share/dcs-map-viewer`. Unter WSL ist eine grafische Umgebung wie WSLg erforderlich.
+
+Mit Rust und Node.js installiert:
+
+```sh
+sudo apt update
+sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xdg-utils
+npm ci
+npm run dev
+```
+
+`npm run build` erstellt die Release-Binärdatei `src-tauri/target/release/dcs-map-viewer`.
+
+## Unter Windows aus dem Quellcode bauen
 
 Benötigt Rust und Node.js:
 

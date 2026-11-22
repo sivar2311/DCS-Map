@@ -49,7 +49,6 @@ const NavSym = (() => {
   function airfield(kind) {
     switch (kind) {
       case 'military': return svg(`<circle r="6.5" fill="#fff" stroke="${AF}" stroke-width="2"/><circle r="2.6" fill="none" stroke="${AF}" stroke-width="1.2"/>`, 24);
-      case 'soviet': return svg(`<circle r="6.5" fill="#fff" stroke="#b01010" stroke-width="2"/><circle r="2.6" fill="none" stroke="#b01010" stroke-width="1.2"/>`, 24);
       case 'civil': return svg([[0, -8], [0, 8], [-8, 0], [8, 0]].map(([x, y]) => `<rect x="${x - 2}" y="${y - 2}" width="4" height="4" fill="${AF}"/>`).join('')
         + `<circle r="6.5" fill="#fff" stroke="${AF}" stroke-width="2.4"/>`, 24);
       case 'road': return svg(`<rect x="-7" y="-2.5" width="14" height="5" fill="#fff" stroke="${AF}" stroke-width="1.6"/>`, 24);

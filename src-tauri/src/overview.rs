@@ -1,7 +1,7 @@
 //! Overview page of a PDF with several airfields ('PDF (gesamt)'): the whole map in the viewer's chart style with
 //! water, roads and borders of the ME map (one raster image per map, made once when the map is read in and again
 //! after a DCS update), the airfields of the PDF on top as vector symbols, each linked to its first page (no
-//! numbers, no list: the bookmarks name the airfields). Same page size as the chart sheets, the map fills it.
+//! numbers, no list: the bookmarks name the airfields). An English legend identifies the symbols in use.
 
 use crate::{home, render, MapData};
 use serde_json::json;
@@ -26,14 +26,14 @@ const H: f64 = 1024.0;
 const MX0: f64 = 30.0;
 const MY0: f64 = 50.0;
 const MX1: f64 = 738.0;
-/// the map reaches down to the footer (no table below it)
-const MY1: f64 = 990.0;
+/// leave room for the legend between the map and the footer
+const MY1: f64 = 936.0;
 /// raster resolution over the page pixels (sharp in print and when zooming in)
 const RES: f64 = 2.0;
 /// ME map layers drawn on the chart style
 const LAYERS: [&str; 3] = ["water", "roads", "borders"];
 /// part of the stored stamp: a new layout of the overview makes its background again
-const LAYOUT: &str = "v2";
+const LAYOUT: &str = "v4";
 
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
@@ -57,7 +57,6 @@ fn symbol(kind: &str) -> String {
     let af = "#1b3f8f";
     match kind {
         "military" => format!(r##"<circle r="6.5" fill="#fff" stroke="{af}" stroke-width="2"/><circle r="2.6" fill="none" stroke="{af}" stroke-width="1.2"/>"##),
-        "soviet" => r##"<circle r="6.5" fill="#fff" stroke="#b01010" stroke-width="2"/><circle r="2.6" fill="none" stroke="#b01010" stroke-width="1.2"/>"##.into(),
         "civil" => {
             let mut s: String = [(0, -8), (0, 8), (-8, 0), (8, 0)].iter().map(|(x, y)| format!(r##"<rect x="{}" y="{}" width="4" height="4" fill="{af}"/>"##, x - 2, y - 2)).collect();
             s += &format!(r##"<circle r="6.5" fill="#fff" stroke="{af}" stroke-width="2.4"/>"##);
@@ -68,6 +67,27 @@ fn symbol(kind: &str) -> String {
         "heli" => format!(r##"<circle r="6" fill="#fff" stroke="{af}" stroke-width="1.4"/><text y="3.3" text-anchor="middle" font-size="9" font-weight="700" fill="{af}" font-family="Segoe UI">H</text>"##),
         _ => format!(r##"<circle r="5.5" fill="#fff" stroke="{af}" stroke-width="1.6"/>"##),
     }
+}
+
+/// Keep the key outside the map so it never covers a symbol or its PDF link.
+fn legend(items: &[Item], font: &str) -> Vec<String> {
+    const ENTRIES: [(&str, &str); 6] = [
+        ("civil", "Civil aerodrome"),
+        ("military", "Military aerodrome"),
+        ("airfield", "Aerodrome"),
+        ("road", "Road strip"),
+        ("grass", "Grass strip"),
+        ("heli", "Heliport"),
+    ];
+    ENTRIES.iter().filter(|&&(kind, _)| {
+        items.iter().any(|it| {
+            it.kind == kind || (kind == "airfield" && !ENTRIES.iter().any(|&(key, _)| it.kind == key))
+        })
+    }).enumerate().map(|(i, &(kind, label))| {
+        let x = 42 + (i % 4) * 175;
+        let y = 957 + (i / 4) * 23;
+        format!(r#"<g transform="translate({x} {y})">{}<text x="16" y="4" font-family="{font}" font-size="12">{label}</text></g>"#, symbol(kind))
+    }).collect()
 }
 
 /// the map frame: (north edge x, west edge z, metres per page pixel) for all airfields of the map
@@ -180,8 +200,33 @@ pub fn overview_svg(md: &MapData, name: &str, year: i32, items: &[Item]) -> Resu
     }
     o.push("</g>".into());
     o.push(format!(r##"<rect x="{MX0}" y="{MY0}" width="{}" height="{}" fill="none" stroke="#000" stroke-width="1.2"/>"##, MX1 - MX0, MY1 - MY0));
+    let key = legend(items, font);
+    if !key.is_empty() {
+        let height = if key.len() > 4 { 49 } else { 26 };
+        o.push(format!(r##"<rect x="{MX0}" y="944" width="{}" height="{height}" fill="#fff" stroke="#000" stroke-width="1.2"/>"##, MX1 - MX0));
+        o.extend(key);
+    }
     o.push(format!(r##"<text x="30" y="1010" font-family="{font}" font-size="19" font-weight="700">AERODROME CHARTS</text>"##));
     o.push(format!(r##"<text x="738" y="1010" font-family="{font}" font-size="19" font-weight="700" text-anchor="end">{}</text>"##, esc(&name.to_uppercase())));
     o.push("</svg>".into());
     Ok((o.join("\n"), links))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legend_only_lists_used_symbols_once() {
+        let item = |kind: &str| Item {
+            name: String::new(), code: None, kind: kind.into(), x: 0.0, z: 0.0, page: 1,
+        };
+        assert!(legend(&[], "Arial").is_empty());
+        let entries = legend(&[item("road"), item("road"), item("heli"), item("unknown")], "Arial");
+        assert_eq!(entries.len(), 3);
+        assert!(entries[0].contains(">Aerodrome</text>"));
+        assert!(entries[1].contains(">Road strip</text>"));
+        assert!(entries[1].contains(&symbol("road")));
+        assert!(entries[2].contains(">Heliport</text>"));
+    }
 }

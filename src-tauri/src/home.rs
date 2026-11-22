@@ -25,17 +25,30 @@ pub struct Home {
     pub custom: bool,
 }
 
+#[cfg(windows)]
 fn exe_dir() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."))
 }
 
+#[cfg(windows)]
 fn local_dir() -> PathBuf {
     std::env::var("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join("DCS Map Viewer")
 }
 
+#[cfg(not(windows))]
+fn local_dir() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from).map(|p| p.join(".local/share")))
+        .unwrap_or_else(std::env::temp_dir).join("dcs-map-viewer")
+}
+
 /// where the chosen data folder is noted: next to the exe, else in %LOCALAPPDATA%
-fn ini_files() -> [PathBuf; 2] {
-    [exe_dir().join("DCS Map Viewer.ini"), local_dir().join("DCS Map Viewer.ini")]
+fn ini_files() -> Vec<PathBuf> {
+    vec![
+        #[cfg(windows)]
+        exe_dir().join("DCS Map Viewer.ini"),
+        local_dir().join("DCS Map Viewer.ini"),
+    ]
 }
 
 fn ini_dir() -> Option<PathBuf> {
@@ -47,12 +60,12 @@ fn ini_dir() -> Option<PathBuf> {
 
 /// the data folder without a choice: next to the exe, else %LOCALAPPDATA%
 pub fn default_dir() -> PathBuf {
-    let exe = exe_dir();
-    if writable(&exe) {
-        exe
-    } else {
-        local_dir()
+    #[cfg(windows)]
+    {
+        let exe = exe_dir();
+        if writable(&exe) { return exe; }
     }
+    local_dir()
 }
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -90,10 +103,13 @@ pub fn set_data_dir(path: &str, copy: bool) -> Result<(), String> {
         let _ = std::fs::remove_file(&f);
     }
     if !text.is_empty() {
-        let [a, b] = ini_files();
-        if std::fs::write(&a, &text).is_err() {
-            std::fs::create_dir_all(b.parent().unwrap()).map_err(|e| e.to_string())?;
-            std::fs::write(&b, &text).map_err(|e| e.to_string())?;
+        let files = ini_files();
+        let write = |p: &Path| -> std::io::Result<()> {
+            std::fs::create_dir_all(p.parent().unwrap())?;
+            std::fs::write(p, &text)
+        };
+        if !files.iter().any(|p| write(p).is_ok()) {
+            return Err(format!("err.not_writable|{}", local_dir().display()));
         }
     }
     Ok(())
@@ -117,12 +133,8 @@ pub fn home() -> &'static Home {
         } else if let Some(d) = ini_dir().filter(|d| writable(d)) {
             Home { dir: d, fallback: false, custom: true }
         } else {
-            let exe = exe_dir();
-            if writable(&exe) {
-                Home { dir: exe, fallback: false, custom: false }
-            } else {
-                Home { dir: local_dir(), fallback: true, custom: false }
-            }
+            let dir = default_dir();
+            Home { fallback: cfg!(windows) && dir == local_dir(), dir, custom: false }
         };
         let pd = h.dir.join("presets");
         let _ = std::fs::create_dir_all(&pd);
@@ -208,6 +220,7 @@ fn is_dcs(d: &Path) -> bool {
 }
 
 /// installation folders DCS registers (standalone, open beta)
+#[cfg(windows)]
 fn registry_paths() -> Vec<PathBuf> {
     let mut out = vec![];
     for key in [r"HKCU\Software\Eagle Dynamics\DCS World", r"HKCU\Software\Eagle Dynamics\DCS World OpenBeta"] {
@@ -244,6 +257,11 @@ pub fn dcs_dir() -> Option<PathBuf> {
             }
         }
     }
+    installation_candidates().into_iter().find(|d| is_dcs(d))
+}
+
+#[cfg(windows)]
+fn installation_candidates() -> Vec<PathBuf> {
     let mut c = registry_paths();
     for drive in ["C", "D", "E", "F"] {
         for rel in [
@@ -257,7 +275,13 @@ pub fn dcs_dir() -> Option<PathBuf> {
             c.push(PathBuf::from(format!(r"{drive}:\{rel}")));
         }
     }
-    c.into_iter().find(|d| is_dcs(d))
+    c
+}
+
+#[cfg(not(windows))]
+fn installation_candidates() -> Vec<PathBuf> {
+    ["/mnt/c/Programme/DCS World", "/mnt/c/Program Files/DCS World",
+     "/mnt/c/Program Files/Eagle Dynamics/DCS World"].into_iter().map(PathBuf::from).collect()
 }
 
 pub fn terrains_dir() -> PathBuf {

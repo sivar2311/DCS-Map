@@ -254,7 +254,8 @@ struct AirfieldInfo {
     x: f64,
     z: f64,
     runway: bool,
-    /// symbol: military, soviet, civil, road, airfield (preset general_map.kinds, as on the general map),
+    /// symbol: military, civil, road, airfield (preset general_map.kinds, as on the general map;
+    /// road also for every airfield of the preset's 'highway' section),
     /// grass (chart generator: grass strip), heli (no runway edges)
     kind: String,
     /// the chart generator made charts for it
@@ -280,8 +281,15 @@ fn airfields(name: String, state: tauri::State<AppState>) -> Vec<AirfieldInfo> {
         if grass.contains_key(disp) {
             return "grass".into();
         }
+        // the preset's 'highway' section marks road/motorway strips (their code is the road designator)
+        if s("highway", disp).is_some() {
+            return "road".into();
+        }
         if let Some(c) = code {
             for (k, pats) in &kinds {
+                if !matches!(k.as_str(), "military" | "civil" | "road" | "airfield") {
+                    continue;
+                }
                 if pats.as_array().is_some_and(|a| a.iter().filter_map(|p| p.as_str()).any(|p| c.starts_with(p))) {
                     return k.clone();
                 }
@@ -528,10 +536,34 @@ async fn save_dialog(
     single: bool,
     labels: Option<std::collections::HashMap<String, String>>,
 ) -> Result<Option<sheets::Picked>, String> {
-    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
-    tauri::async_runtime::spawn_blocking(move || sheets::save_dialog(hwnd, start.as_deref(), &file, &kind, single, &labels.unwrap_or_default()))
-        .await
-        .map_err(|e| e.to_string())?
+    #[cfg(windows)]
+    {
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        tauri::async_runtime::spawn_blocking(move || sheets::save_dialog(hwnd, start.as_deref(), &file, &kind, single, &labels.unwrap_or_default()))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        use tauri_plugin_dialog::DialogExt;
+        let kinds: &[_] = if single { &sheets::KINDS_SINGLE } else { &sheets::KINDS };
+        let &(kind, label, pattern) = kinds.iter().find(|k| k.0 == kind).ok_or_else(|| "err.save_kind".to_string())?;
+        let ext = &pattern[2..];
+        let labels = labels.unwrap_or_default();
+        let mut dialog = window.dialog().file()
+            .set_title(labels.get("title").cloned().unwrap_or_default())
+            .set_file_name(file)
+            .add_filter(labels.get(kind).map(String::as_str).unwrap_or(label), &[ext]);
+        if let Some(dir) = start.filter(|s| std::path::Path::new(s).is_dir()) {
+            dialog = dialog.set_directory(dir);
+        }
+        Ok(dialog.blocking_save_file().and_then(|p| p.into_path().ok()).map(|mut path| {
+            if !path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+                path.as_mut_os_string().push(format!(".{ext}"));
+            }
+            sheets::Picked { path: path.to_string_lossy().into_owned(), kind: kind.into() }
+        }))
+    }
 }
 
 #[derive(Serialize)]
@@ -589,21 +621,27 @@ async fn save_write(app: tauri::AppHandle, name: String, sheets: Vec<String>, pa
 #[tauri::command]
 fn open_saved(files: Vec<String>) {
     let Some(first) = files.first() else { return };
-    let mut cmd = std::process::Command::new("explorer");
-    if files.len() == 1 && first.to_lowercase().ends_with(".pdf") {
-        cmd.arg(first);
-    } else {
-        // explorer expects '/select,"<path>"' as one raw argument; quoting the whole argument (what Command::arg
-        // does for paths with spaces) makes it open its default folder instead
-        #[cfg(windows)]
-        {
+    let single_pdf = files.len() == 1 && first.to_lowercase().ends_with(".pdf");
+    #[cfg(windows)]
+    {
+        let mut cmd = std::process::Command::new("explorer");
+        if single_pdf {
+            cmd.arg(first);
+        } else {
+            // Explorer expects '/select,"<path>"' as one raw argument.
             use std::os::windows::process::CommandExt;
             cmd.raw_arg(format!("/select,\"{first}\""));
         }
-        #[cfg(not(windows))]
-        cmd.arg(first);
+        let _ = cmd.spawn();
     }
-    let _ = cmd.spawn();
+    #[cfg(not(windows))]
+    {
+        let path = std::path::Path::new(first);
+        let target = if single_pdf { path } else { path.parent().unwrap_or(path) };
+        if let Ok(target) = target.canonicalize() {
+            std::thread::spawn(move || { let _ = std::process::Command::new("xdg-open").arg(target).status(); });
+        }
+    }
 }
 
 /// set the data folder (empty: the default next to the exe); copy: take the current data along. The viewer

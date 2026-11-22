@@ -43,7 +43,7 @@
     "XLPU_Poduzhemye": "Poduzhemye",
     "BAS100": "Vuojarvi"
   },
-  "_icao_note": "ICAO codes from the internal names; XL.. and RU-0059 as in the DCS data; XFHO invented.",
+  "_icao_note": "ICAO codes from the internal names; XL.. and RU-0059 as in the DCS data.",
   "icao": {
     "Enontekio": "EFET",
     "Ivalo": "EFIV",
@@ -66,7 +66,6 @@
     "Boden Heli Base": "ESPG",
     "Kalixfors": "ESUK",
     "Hemavan": "ESUT",
-    "Hosio": "XFHO",
     "Alakurtti": "RU-0059",
     "Severomorsk-1": "ULAK",
     "Murmansk International": "ULMM",
@@ -83,7 +82,8 @@
     "Banak": "ENNA"
   },
   "highway": {
-    "Vuojarvi": "BAS100"
+    "Vuojarvi": "BAS100",
+    "Hosio": "RV924"
   },
   "second_names": {
     "Banak": "Lakselv"

@@ -14,8 +14,8 @@ SRC = os.path.join(ROOT, 'src')
 # keys built in code from these lists (main.js: OVERLAYS, LABELS, KINDS; styles of the backend)
 BUILT = {
     'layer': ['water', 'towns', 'power', 'rail', 'roads', 'borders', 'mgrs', 'lines', 'afmap', 'airfields', 'placenames', 'navaids'],
-    'kind': ['civil', 'military', 'soviet', 'airfield', 'road', 'grass', 'heli'],
-    'kindname': ['civil', 'military', 'soviet', 'airfield', 'road', 'grass', 'heli'],
+    'kind': ['civil', 'military', 'airfield', 'road', 'grass', 'heli'],
+    'kindname': ['civil', 'military', 'airfield', 'road', 'grass', 'heli'],
     'style': ['landuse', 'memap', 'topo', 'chart'],
 }
 
