@@ -6,6 +6,10 @@
 //! - building: at least 2.5 m high, both sides at least 2.5 m, 10 m², reaching below ground or named like a
 //!   building (chart rule) → rotated footprint, roof colour, shadow
 //! Lights, fences, poles and small objects fail the size rule; aircraft, vehicles and ships stand on the ground.
+//! Airfields: DCS's own runway blocks of surface5 (`dcs_core::runway5`): `Runway5.1` triangles with the DCS
+//! asphalt texture `Fabric.zip/fabric.afb_asphalt` projected world-planar (16 m per repeat, assumed), the
+//! marking (`RunwayOnlay5.1`) and tyre-mark (`OnlayMarks5.1`) triangles in fixed colours, because their real
+//! texture and U/V are not decoded yet. Without such blocks: the older pavement + rn5 band drawing.
 
 use dcs_core::rn4::Network;
 use dcs_core::scn5::Scene;
@@ -16,8 +20,12 @@ use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 pub struct Scenery {
     scene: Scene,
     roads: Option<Network>,
-    /// runway and taxiway edges of `AirfieldsTaxiways/*.rn5`
+    /// runway and taxiway edges of `AirfieldsTaxiways/*.rn5` (fallback without runway blocks)
     paths: Vec<AfEdge>,
+    /// DCS runway surface blocks of surface5
+    runways: Option<dcs_core::runway5::Runways>,
+    /// DCS asphalt texture
+    asphalt: Option<Pixmap>,
     /// model index -> kind
     kinds: Vec<Kind>,
 }
@@ -77,7 +85,18 @@ impl Scenery {
             .collect();
         let roads = dcs_core::rn4::read(&terrain.join("roads").join(format!("{name}.rn4"))).ok();
         let paths = airfield_edges(terrain);
-        Some(Scenery { scene, roads, paths, kinds })
+        let runways = dcs_core::runway5::Runways::open(&terrain.join("surface").join(format!("{name}.surface5"))).ok().filter(|r| !r.blocks.is_empty());
+        let asphalt = dcs_core::vfs::zip_member(&terrain.join("vfsTextures").join("Fabric.zip"), "fabric.afb_asphalt.tif.dds")
+            .and_then(|d| dcs_core::vfs::dds_dxt5_rgb(&d))
+            .ok()
+            .and_then(|(w, h, rgb)| {
+                let mut pm = Pixmap::new(w as u32, h as u32)?;
+                for (o, i) in pm.data_mut().chunks_exact_mut(4).zip(rgb.chunks_exact(3)) {
+                    o.copy_from_slice(&[i[0], i[1], i[2], 255]);
+                }
+                Some(pm)
+            });
+        Some(Scenery { scene, roads, paths, runways, asphalt, kinds })
     }
 
     /// draw onto a tile covering (x0 south, z0 west, x1 north, z1 east) at m metres per pixel
@@ -90,6 +109,16 @@ impl Scenery {
         }
         if let Some(f) = forest {
             draw_forest(pm, f, z0, x1, m);
+        }
+        // DCS runway blocks touching the tile replace the older pavement + rn5 drawing
+        let dcs: Vec<&dcs_core::runway5::Block> = self
+            .runways
+            .as_ref()
+            .map(|r| r.blocks.iter().filter(|b| b.bbox[2] >= x0 && b.bbox[0] <= x1 && b.bbox[3] >= z0 && b.bbox[1] <= z1).collect())
+            .unwrap_or_default();
+        let pavement = if dcs.is_empty() { pavement } else { None };
+        if let (Some(r), false) = (&self.runways, dcs.is_empty()) {
+            self.draw_dcs_pavement(pm, r, &dcs, x0, z0, x1, z1, m);
         }
         let mut mask = None;
         if let Some(p) = pavement {
@@ -105,6 +134,9 @@ impl Scenery {
         }
         if let Some(mk) = &mask {
             draw_airfields(pm, mk, &self.paths, x0, z0, x1, z1, m);
+        }
+        if let (Some(r), false) = (&self.runways, dcs.is_empty()) {
+            draw_dcs_onlays(pm, r, &dcs, x0, z0, x1, z1, m);
         }
         let pad = 40.0;
         let items = self.scene.query_idx(x0 - pad, z0 - pad, x1 + pad, z1 + pad);
@@ -179,6 +211,57 @@ impl Scenery {
                 _ => paint.set_color_rgba8(84, 112, 62, 120),
             }
             pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+        }
+    }
+}
+
+impl Scenery {
+    /// `Runway5.1` triangles with the asphalt texture, world-planar: texture pixel (k·z, −k·x), k = width / 16 m
+    fn draw_dcs_pavement(&self, pm: &mut Pixmap, r: &dcs_core::runway5::Runways, blocks: &[&dcs_core::runway5::Block], x0: f64, z0: f64, x1: f64, z1: f64, m: f64) {
+        let pb = tri_path(r, blocks, dcs_core::runway5::Kind::Pavement, x0, z0, x1, z1, m);
+        let Some(path) = pb else { return };
+        let mut paint = Paint::default();
+        paint.anti_alias = true;
+        match &self.asphalt {
+            Some(tex) => {
+                let k = tex.width() as f64 / 16.0; // texture pixels per metre (one repeat per 16 m)
+                let ts = Transform::from_row((1.0 / (k * m)) as f32, 0.0, 0.0, (1.0 / (k * m)) as f32, (-z0 / m) as f32, (x1 / m) as f32);
+                paint.shader = tiny_skia::Pattern::new(tex.as_ref(), tiny_skia::SpreadMode::Repeat, tiny_skia::FilterQuality::Bilinear, 1.0, ts);
+            }
+            None => paint.set_color_rgba8(108, 108, 104, 255),
+        }
+        pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+    }
+}
+
+/// tile path of the triangles of one block kind
+fn tri_path(r: &dcs_core::runway5::Runways, blocks: &[&dcs_core::runway5::Block], kind: dcs_core::runway5::Kind, x0: f64, z0: f64, x1: f64, z1: f64, m: f64) -> Option<tiny_skia::Path> {
+    let mut pb = PathBuilder::new();
+    let (w, h) = ((z1 - z0) / m, (x1 - x0) / m);
+    for b in blocks.iter().filter(|b| b.kind == kind) {
+        r.triangles(b, |t| {
+            let p = t.map(|(x, z)| ((z - z0) / m, (x1 - x) / m));
+            if p.iter().all(|q| q.0 < -1.0) || p.iter().all(|q| q.0 > w + 1.0) || p.iter().all(|q| q.1 < -1.0) || p.iter().all(|q| q.1 > h + 1.0) {
+                return;
+            }
+            pb.move_to(p[0].0 as f32, p[0].1 as f32);
+            pb.line_to(p[1].0 as f32, p[1].1 as f32);
+            pb.line_to(p[2].0 as f32, p[2].1 as f32);
+            pb.close();
+        });
+    }
+    pb.finish()
+}
+
+/// tyre / rubber marks dark, markings light (fixed colours: the DCS textures of these blocks are not decoded)
+fn draw_dcs_onlays(pm: &mut Pixmap, r: &dcs_core::runway5::Runways, blocks: &[&dcs_core::runway5::Block], x0: f64, z0: f64, x1: f64, z1: f64, m: f64) {
+    use dcs_core::runway5::Kind;
+    let mut paint = Paint::default();
+    paint.anti_alias = true;
+    for (kind, c) in [(Kind::Marks, [58u8, 58, 58, 200]), (Kind::Marking, [236, 236, 228, 255])] {
+        if let Some(path) = tri_path(r, blocks, kind, x0, z0, x1, z1, m) {
+            paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
+            pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
         }
     }
 }

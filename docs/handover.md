@@ -1,7 +1,7 @@
-# Handover: satellite views (state 2026-11-22)
+# Handover: satellite views (state 2026-11-23)
 
-For the next agent. Read `AGENTS.md` first; this page only covers the satellite work of 2026-11-22
-(Windows session after the Ubuntu sessions). Details of formats: `docs/clipmaps.md`,
+For the next agent. Read `AGENTS.md` first; this page covers the satellite work of 2026-11-22/23
+(Windows sessions after the Ubuntu sessions). Details of formats: `docs/clipmaps.md`,
 `docs/airfield-surfaces.md`. Owner decisions are quoted where they set direction.
 
 ## Two satellite styles (owner decision)
@@ -11,14 +11,14 @@ For the next agent. Read `AGENTS.md` first; this page only covers the satellite 
 
 | Style | Key | What it draws | Code |
 |---|---|---|---|
-| *Satellit* | `satellite` | DCS colour clipmaps + from zoom 11 drawn scenery: roads/rail (rn4), buildings and single trees (scn5), forests (surface5 bit 1024, generated crowns), pavement (bit 32) with rn5 runways/taxiways (centre lines, threshold bars) | `src-tauri/src/satellite.rs`, `scenery.rs`, `render.rs` (`pavement_path`, `forest_path`) |
-| *DCS-Satellit* | `dcssat` | the clipmap ground only, for now. Goal: only what DCS renders, from DCS data (textures), **no vector imitations** | `lib.rs` tile handler (`layer == "dcssat"` skips `scenery`) |
+| *Satellit* | `satellite` | DCS colour clipmaps + from zoom 11 drawn scenery: roads/rail (rn4), buildings and single trees (scn5), forests (surface5 bit 1024, generated crowns), airfields from DCS runway blocks (`runway5.rs`: asphalt texture planar, markings / tyre marks in fixed colours; owner: "C wäre etwas für die andere Satellitenansicht"), fallback pavement + rn5 bands | `src-tauri/src/satellite.rs`, `scenery.rs`, `render.rs` (`pavement_path`, `forest_path`) |
+| *DCS-Satellit* | `dcssat` | the clipmap ground only, for now. Goal: only what DCS renders, from DCS data (textures), **no vector imitations, no viewer-chosen colours** (owner 2026-11-23: "In der DCS Satelitenansicht möchte ich die echte Ansicht haben"); a layer is added only when its texture and U/V mapping are proven | `lib.rs` tile handler (`layer == "dcssat"` skips `scenery`) |
 
 Both hide the `towns` overlay (orange settlement fill) in `src/main.js`. In `satellite` from zoom 11 the
 frontend's airfield layer (*Flugplatzgrafik*) leaves out its black runways, taxiway lines and buildings, so
 the tiles' own pavement is visible (`satDetail` in `drawAirfields`); designators and stand numbers stay.
 
-## Done and committed today
+## Done and committed (2026-11-22)
 
 - `crates/dcs-core/src/rn4.rs`: road/rail network reader (marker scan, 1.6 M edges in ~1.5 s).
 - `Scene::query_idx` (scn5) for fast tile queries.
@@ -29,32 +29,73 @@ the tiles' own pavement is visible (`satDetail` in `drawAirfields`); designators
 - Bug fixed on the way: `setStyle` called `applyLayers` before the map had a view → the whole app broke
   (guard `map._loaded`). Keep that guard.
 
-## Paused: DCS-faithful runways (`dcssat`)
+## In progress: DCS-faithful runways (`dcssat`) — state 2026-11-23
 
-What is established (evidence in `docs/airfield-surfaces.md`, probes in `tools/research/`):
+Nothing of this is drawn in the app yet; `dcssat` still shows the clipmap ground only. Evidence and every
+tried approach: `docs/airfield-surfaces.md` (sections by date); probes: `tools/research/` (README lists them;
+most need `mpoffs.pkl` / `params.npz`, built by `surface5_param_index.py` / `surface5_param_global.py`, run
+from a scratch folder).
 
-1. `surface/<Map>.onlay.sup4` = **radar points** (`RadarPointsOnlay5.1`), not runway surfaces. Ignore it for
-   drawing. Earlier notes that treated it as the overlay geometry are superseded.
-2. Runway surfaces are blocks of `surface/<Map>.surface5`: `Runway5.1`, `RunwayOnlay5.1`, `OnlayMarks5.1`
-   (also `Splatmap5.1` for roads/rail/crossings/beaches, `Lake5.1`, `River`, `Sea5.1`). A block's field
-   descriptors precede its category name (same grammar as sup5 / `surface.rs::descriptors_all`).
-3. `Runway5.1` fields: `baseIndex` (vertices of the preceding `Land` block), `parametricUVW` (f32×3),
-   `parametricTangent`, `parametricBinormal`, sometimes `borderUV`, `materialParamsIndex` (per vertex), `TRI`.
-4. Materials/textures per block type: `surface/<Map>.tile` (`landscape5::SurfaceTile`), e.g. `RunwayOnlay5.1
-   Runway` with `fabricPalette.tif`, markings `airfieldtaxiways.bmp`, `rwy_point_*.bmp`, `stand_*.bmp`
-   (`vfsTextures/TaxiwaysTextures.zip`), splat materials with blend/mask/normal/palette textures.
-5. Material-parameter table at the end of the surface5 header (398,387 entries; `u32 2`, f64 4×4, f64[6],
-   string props `minU/maxU/minV/maxV`).
+### Established
 
-Open (the next concrete steps):
+1. `surface/<Map>.onlay.sup4` is **radar points** (`RadarPointsOnlay5.1`), not runway surfaces. Ignore it.
+2. The runway surfaces are blocks of `surface/<Map>.surface5`: `Runway5.1` (pavement), `RunwayOnlay5.1`
+   (markings), `OnlayMarks5.1` (tyre marks), next to `Land`, `Splatmap5.1`, `Lake5.1`, `River`, `Sea5.1` …
+   A block's field descriptors precede its category name (grammar of `surface.rs::descriptors_all`).
+   After the category: `str category, str name, u32 0, u32 material index, u32 ?, u16 ?, f32[6] local box`;
+   the block translation is the matrix before it. EDDH: 4 `Runway5.1` blocks (materials 377/378) at
+   (-61440, 0, -692224), 5 `RunwayOnlay5.1` (materials 0/1), 2 `OnlayMarks5.1` (136).
+3. **surface5 material table** (385 entries, `surface5_materials.py`): `Runway5.1` materials name the
+   airfield texture `overlayTexture <airfield>.bmp` (`vfsTextures/Airfields.zip`); `hamburg.bmp` is the
+   pavement plan of EDDH (fit: 39.75°, ≈ 3.65 m/px), an automapped opacity mask.
+   (`surface/<Map>.tile` is only a material template file, not the map's table.)
+4. **surface5 material-parameter table** at the end of the header (398,387 entries: `u32 2`, f64 4×4,
+   f64[6], props `minU/maxU/minV/maxV`), referenced per vertex by `materialParamsIndex`.
+5. **Export definitions: `misc/materials.lma.lua`** (plain Lua, the key document). `Runway5.1`: textures from
+   texture arrays `!fabric`, `!fabric.nm`, `!fabric.mr`, `!cracksMask`, `!dirtMask` (list files like
+   `Fabric.zip/!fabric.lua`), `overlayTexture` unique; streams `baseIndex`, `parametricUVW/Tangent/Binormal`,
+   five **UV manifolds** `fabric`, `cracksMask`, `decal`, `dirtMask`, `overlay` (INT1 each), `borderUV`
+   (FLOAT2, `invertV`, for `APPLY_AUTOMAPPED_OPACITY/DIFFUSE`). `RunwayOnlay5.1`: `P`, `N`,
+   `parametricUVW…`, manifolds `fabricUV`, `fabricNormalUV`, `specularUV`, palette props (`paletteV/U`,
+   `baseColor`). `OnlayMarks5.1`: `fabricTexCoord`, `cracksMaskTexCoord`. `MeshAssetManifold5`: `xyz2uvw`
+   (FLOAT16 = a 4×4), `tangent`, `binormal` — i.e. the parameter entries are UV manifolds (xyz → uvw).
+6. **Asset library `misc/assets.assets`** (`lAssetFile2.0`, 3,141 assets; `assets_dump.py`): e.g.
+   `asphalt_crack_01` (category `AirfieldDecals`, material `asphalt_cracks_material`), runway markings
+   `vpp_marking1/2`, `markingLetters`, `markingRunway`, `markingTaxiway`, `taxiways`, `taxiwayStands`,
+   `runwayPoints`, `skidMarks`. Each asset has meshes with `parametricUVW`, `materialManifold[0..7]`,
+   `materialParamsIndex`, U/V bounds. The 3,467-name catalogue before the surface5 material table is the
+   same asset name list (`surface5_decal_names.py`).
+7. **Textures** (`vfsTextures/`): `Fabric.zip` (`fabric.afb_asphalt*`, `fabric.afb_concrete*`, marking trim
+   sheet `fabric.afb_marking*.tif.dds`, `fabric.afb_tire_tracks`, `!fabric.lua` = array order),
+   `Fabric.nm/.mr/.si.zip`, `Palettes.zip/fabricpalette.tif` (32×50 colour palette, mostly buildings),
+   `Airfields.zip`. All DDS decode with Pillow (DXT); Rust has BC3 in `clipmap.rs`.
+8. **Reader in Rust** (2026-11-23): `crates/dcs-core/src/runway5.rs` (blocks, triangles; descriptors between
+   the previous category record and the block's own) and `vfs.rs` (ZIP member, DXT5 DDS). Used by the
+   `satellite` style only. Example `runway5stat` lists blocks near a point.
+9. **Visual test** (`surface5_render_test.py`): planar `fabric.afb_asphalt` on the `Runway5.1` triangles
+   looks plausible; `RunwayOnlay5.1` geometry sits exactly on the ME's threshold / touchdown / stand
+   markings; `OnlayMarks5.1` follow the taxiway centre lines. Texture choice and U/V of the decals are wrong.
 
-- How `materialParamsIndex` entries map `parametricUVW` to U/V: the obvious row-vector product does not land
-  in the entry bounds (see the table section of `docs/airfield-surfaces.md`). Try: other input frames
-  (Land vertex positions via `baseIndex`, block matrix), column-major product, and whether these entries are
-  only the crack/dirt mask frames (texture lists `!cracksmask`, `!dirtmask` precede the table).
-- Which `.tile` material a block uses (index after the category name?).
-- Decode the DDS/BMP textures from the zips (DXT decoding exists in `clipmap.rs` for BC3).
-- Then draw `Runway5.1` / `RunwayOnlay5.1` triangles textured in `dcssat`, compare with the ME.
+### Open, in order
+
+- **Important (2026-11-23 late)**: in every test the mapped vertices fall outside the entries'
+  `minU…maxV` bounds, even where the picture looks right (tyre marks), so the bounds are probably not the
+  vertex U/V range and must not be used as the success criterion. Judge candidate rules visually.
+  `assets.assets` has its own parameter table (8,791 entries) used by the asset meshes
+  (`materialManifold[k]` = entry index per face-vertex, e.g. 6357 for `asphalt_crack_01`).
+- **U/V manifolds**: how a vertex gets its manifold entries and how an entry maps the vertex. Tested and
+  *not* working: row/column/inverse products with local, world or flattened positions; whole-table search;
+  `borderUV` as input; "materialParamsIndex + k for manifold k" (`surface5_manifolds.py`: the steps between
+  distinct indices vary 1…17, the products miss the bounds). Next ideas: the manifold count / layout per
+  material from `materials.lma.lua` (preexport `parametricUVW`, `OffsetMapChannelIfNo`), the asset meshes in
+  `assets.assets` (their own `materialManifold[k]` streams show how many INT1 per vertex are exported), and
+  whether `parametricUVW` of `Runway5.1` equals the `Land` positions via `baseIndex`.
+- **Texture per decal**: not in the entry (W translation is no slice, extras are zero), not in the block
+  material (0/1 only), not in `assetIndex` (belongs to another block). Candidates: source asset materials
+  in `assets.assets`, the pre-processors `paletteVRunway51` / `baseColorRunway51` of `materials.lma.lua`.
+- **Block delimiting**: the descriptor range between two category names can hold several blocks' fields;
+  a reader needs a proper block boundary (matrix + field count) before anything is drawn.
+- Then a Rust reader in `dcs-core` and drawing in the `dcssat` tiles; compare with the ME screenshots.
 
 ## How to check visually
 

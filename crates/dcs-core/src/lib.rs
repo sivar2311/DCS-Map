@@ -8,9 +8,11 @@ pub mod magvar;
 pub mod projection;
 pub mod rn4;
 pub mod rn5;
+pub mod runway5;
 pub mod scn5;
 pub mod sup5;
 pub mod surface;
+pub mod vfs;
 
 /// Python's sum() of floats (3.12+): Neumaier compensated summation, as CPython's builtin sum.
 /// Every sum() of the Python readers and generator must use it to match to the last bit.

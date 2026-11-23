@@ -16,7 +16,8 @@
       `onlay.sup4`, which is radar points). Material-parameter table found; the mapping of `parametricUVW`
       to texture U/V is still open. State, evidence and next steps: `docs/handover.md`,
       `docs/airfield-surfaces.md`; probes: `tools/research/`.
-- [ ] **SAT (vector) airfields**: runway asphalt width is 0.7 × the rn5 type width (checked at EDDH only).
+- [ ] **SAT airfields**: DCS runway blocks drawn with planar asphalt (16 m repeat assumed) and fixed marking
+      colours; checked at EDDH only. Fallback rn5 bands: asphalt width 0.7 × type width.
 - [ ] **SAT forests**: drawn from TRITYPE bit 1024 with generated crowns; `surfaceDetails/<Map>.sd5` (real
       tree placement / species) is not read. Compare density and colour with the ME on more areas.
 - [ ] **SAT scenery on other maps**: rn4 layout and scn5 size rule checked on GermanyColdWar (Hamburg) only.

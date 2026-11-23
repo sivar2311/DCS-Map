@@ -129,7 +129,14 @@ viewer does the same from zoom 11 (`src-tauri/src/scenery.rs`):
 - **Forests**: TRITYPE bit 1024 of `surface5`, a dark canopy base plus generated crowns on a world-anchored,
   hash-jittered 7 m grid (deterministic, seamless across tiles), clipped to the forest triangles.
   `surfaceDetails/<Map>.sd5` (the real placement) is not read.
-- **Airfields**: the paved area (bit 32, grass airfields excluded) as concrete; runways and taxiways of
+- **Airfields (since 2026-11-23)**: DCS's runway blocks of surface5 (`dcs_core::runway5`, 2,395 blocks on
+  GermanyColdWar in 0.4 s, LOD repeats dropped by world box): `Runway5.1` triangles with
+  `fabric.afb_asphalt` (`dcs_core::vfs`: ZIP member + DXT5) projected world-planar, 16 m per repeat (assumed);
+  `OnlayMarks5.1` dark (rgba 58,58,58,200), `RunwayOnlay5.1` light (236,236,228) – the real decal textures and
+  U/V are open (docs/handover.md). The geometry alone shows threshold bars, designators ("05"), arrows,
+  touchdown zones, centre and edge lines, taxiway lines and stand marks. Without runway blocks in a tile the
+  older rule below applies.
+- **Airfields (fallback)**: the paved area (bit 32, grass airfields excluded) as concrete; runways and taxiways of
   `AirfieldsTaxiways/*.rn5` as bands of their type width (`taxiway_10_25m` = 10.25 m) clipped to the pavement.
   Runway types include the shoulders (EDDH `runway_65m`, 45 m asphalt), so the asphalt core is 0.7 × the type
   width; white dashed centre line and threshold bars at runway ends (nodes with one runway edge); taxiways

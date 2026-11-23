@@ -182,3 +182,127 @@ entry's U/V bounds yet: solving for the point that would, gives the right z (≈
 5,600 m off and a footprint far larger than the 0.05 × 0.2 UV box. So either `parametricUVW` is not the
 input of this matrix, or the matrix belongs to a decal frame (cracks / dirt masks) and not to the main
 runway texture. Next: compare entries across one whole runway and check `borderUV` blocks.
+
+## 2026-11-23: materials, block header, airfield textures (continued)
+
+- **Material table of surface5** (`tools/research/surface5_materials.py`): right after the decal name catalogue
+  (`village_frg_05`, `yellow`), `u32 count` (385 on GermanyColdWar), entries `u32 2, str category, str name,
+  u32 nprops, nprops × (str key, u32 0, u32 nvalues, nvalues × str value), i32 -1`. Examples: 0/1
+  `RunwayOnlay5.1` (1: `paletteTexture fabricPalette.tif`, `USE_PALETTE`); 136 `OnlayMarks5.1`
+  (`specularTexture tiremark_dirtmask.mr.tif`); 266–384 `Runway5.1` with `overlayTexture <airfield>.bmp` and
+  `shaderDefine APPLY_AUTOMAPPED_OPACITY` or empty (EDDH: 377 / 378 `hamburg.bmp`).
+- **Block header after the category** (`surface5_runway_blocks.py`): `str category, str name, u32 0,
+  u32 material index, u32 ?, u16 ?, f32[6] local box`; the block translation is the matrix before it.
+  EDDH: four `Runway5.1` blocks (materials 377/378) at translation (-61440, 0, -692224), plus
+  `RunwayOnlay5.1` (materials 0, 1) and `OnlayMarks5.1` (136). The same blocks repeat for coarser tiles.
+- **The airfield texture is the pavement plan** (`surface5_overlay_fit2.py`): `hamburg.bmp.dds` (1024²) fits
+  the EDDH `Runway5.1` triangles with IoU 0.75 at a rotation of 39.75°, ≈ 3.65 m/px, no mirror (image: col =
+  z east, row = −x north, then rotated). With `APPLY_AUTOMAPPED_OPACITY` it is an opacity mask; its content is
+  the same area as the surface5 pavement. Where DCS stores this automapping is not found (not in the
+  726 parameter entries without U/V bounds; those are 0.5-centred decal frames).
+- **Per-vertex `materialParamsIndex`** (93 distinct entries in the EDDH block): none of row / column /
+  inverse products with local, world or flattened positions lands in the entry bounds, and no entry within
+  ±200 of the index does either (`surface5_param_match.py`). `borderUV` is not linear in the position (fit
+  error 45 / 4929) – a band coordinate (u ≈ 0.73…0.99 across the edge, v along it).
+
+Consequence: the airfield texture itself adds nothing a pavement fill does not already show; the DCS look
+(asphalt/concrete fabrics, markings) depends on the fabric textures (`fabric.afb_*`) and the `RunwayOnlay5.1`
+markings, whose UV mapping (per-vertex parameter entries) is the remaining key question.
+
+## 2026-11-23 (afternoon): U/V search, results so far
+
+- **No DCS shader sources for the terrain**: `Bazar/shaders` has only engine/effect `.fx`/`.hlsl`; nothing
+  mentions `parametricUVW`, `borderUV`, `materialParamsIndex` or `overlayTexture` (terrain shaders are compiled
+  or packed). The formula has to be found from the data.
+- **Whole-table search** (`surface5_param_global.py`, writes `params.npz`): for EDDH `Runway5.1` vertices the
+  entries whose bounds contain M·p are generic large-bound entries (≈ 200 local / 4 world hits, unrelated to
+  the referenced index). Mapping the bounds back through the referenced entries (`surface5_param_where.py`)
+  gives footprints km away from the vertices; spans do not match either (`surface5_param_offset.py`).
+  `borderUV` as input does not work (`surface5_param_borderuv.py`).
+- **Runway5.1 tangents are exactly (1,0,0) / (0,0,1)** for every vertex: the surface texture is most likely a
+  world-planar projection (U/V = position × tiling), i.e. `parametricUVW` = local position *is* the mapping.
+  The parameter entries with small bounds (e.g. 0.117–0.120 × 0.860–0.861) then look like sub-rectangles of
+  an atlas (wear / dirt / crack masks, `!cracksmask`, `!dirtmask`), not the main U/V. Not proven.
+- **`SplatmapUnique5.1` blocks** carry explicit `mainTexCoord`, `closeup0..4TexCoord` (+ tangents) and
+  `materialParamsIndex`; their explicit U/V are tiling values (−12.8…6.7) unrelated to the entry bounds
+  (`surface5_unique_uv.py`).
+- **Marking blocks** (`surface5_onlay_block.py`): `RunwayOnlay5.1` has `P` (positions), `N`, `offset`,
+  `parametricUVW` = **decal-local metres** (e.g. −4.57…1.63), rotated tangents (0.951, 0, −0.309),
+  `baseIndex`, `materialParamsIndex` (low numbers: 1534), `assetIndex` (3380), `TRI`.
+  `OnlayMarks5.1` (tyre marks): quads with `parametricUVW` (±8, 0, 0…52.5) = a 16 × 52.5 m decal; entry 3678:
+  matrix `u = 0.1995·x − 0.478`, `v = −0.2346·y + 0.704`, `w = −z`, bounds U 0…0.5, V 0.296…1.0. The decal
+  data holds its length in the third component while the matrix reads the second for V, and the U range only
+  fits 2.5 m of the 16 m width → the convention (axis order, units, or which entry) is still not right.
+- Ideas not yet tried: entry index relative to a per-material base (onlay indices are small, runway indices
+  ~117 k); `assetIndex` (decal asset table?) for `RunwayOnlay5.1`; checking the hypothesis "planar
+  projection" visually by drawing `fabric.afb_asphalt*.tif` world-mapped over EDDH and comparing with the
+  owner's ME screenshots; locating `fabric.*` and marking textures in `vfsTextures/*.zip`.
+
+## 2026-11-23 (evening): textures found, planar test drawn
+
+- **Textures** (`vfsTextures/`): `Fabric.zip` (216 files) with `!fabric.lua` (an ordered list `array = { … }` of
+  the fabric/decal textures, likely the palette order), `fabric.afb_asphalt*.tif.dds`, `fabric.afb_concrete*`,
+  the marking trim sheet `fabric.afb_marking.tif.dds` (512², vertical strips: white, yellow, black/yellow,
+  red, dashed …), `fabric.afb_tire_tracks`, `tiremark_dirtmask`; `Palettes.zip/fabricpalette.tif` (32 × 50 RGB);
+  `Fabric.mr/.nm/.si.zip` (material, normal, self-illum maps). `TaxiwaysTextures.zip/rwy_point_*.bmp` are
+  icons (aircraft symbol), not markings.
+- **Planar test** (`surface5_render_test.py`, scratch images `render_small.png`, `coverage.png`,
+  `crop_thr.png`): EDDH `Runway5.1` triangles with `fabric.afb_asphalt` world-planar (16 m per tile) give a
+  plausible asphalt surface over the whole pavement.
+- **Decal geometry is right**: `RunwayOnlay5.1` triangles (drawn at their `P`) sit exactly where the ME shows
+  runway markings (threshold, touchdown zone pairs, stand marks); `OnlayMarks5.1` (material 136, tyre marks)
+  follow the taxiway centre lines.
+- **Decal U/V still wrong**: with `[U, V, W] = [p0, p2, p1] @ M` wrapped into the entry bounds and the marking
+  atlas, the touchdown zone pairs come out as mixed coloured strips instead of white bars. Either the texture
+  is not `fabric.afb_marking` (palette / `assetIndex` decide), or the U/V rule is still off. For the tyre
+  marks this rule gives a plausible ≈ 3 m repeat.
+- White runway edge lines and yellow taxiway centre lines of the ME are probably part of `Runway5.1` itself:
+  `borderUV` (u ≈ 0.73…0.99 across the edge band) would select an edge strip of the trim sheet.
+
+## 2026-11-23 (night): export definitions and asset library
+
+- `misc/materials.lma.lua` (plain Lua) defines every export material with its texture parameters and vertex
+  streams; for `Runway5.1` five UV manifolds (`fabric`, `cracksMask`, `decal`, `dirtMask`, `overlay`), for
+  `RunwayOnlay5.1` three (`fabricUV`, `fabricNormalUV`, `specularUV`) plus palette props, for `OnlayMarks5.1`
+  two; `MeshAssetManifold5` has `xyz2uvw` (FLOAT16) – the parameter entries are xyz→uvw manifolds.
+  Textures come from texture arrays (`!fabric` = `Fabric.zip/!fabric.lua` order). Full excerpt: handover.
+- `misc/assets.assets` (`lAssetFile2.0`, 3,141 assets) holds the decal/marking assets (`AirfieldDecals`,
+  `markingRunway`, `markingLetters`, `markingTaxiway`, `taxiwayStands`, `skidMarks` …) with meshes
+  (`parametricUVW`, `materialManifold[0..7]`, `materialParamsIndex`, U/V bounds); `assets_dump.py`.
+- Test "entry = materialParamsIndex + k for manifold k" (`surface5_manifolds.py`): fails; the steps between
+  distinct indices of one block vary (1, 3, 4, 5, 7, 13, 17), so the number of entries per vertex group is
+  not a fixed 5.
+
+## 2026-11-23 (late): asset meshes and the bounds criterion
+
+- **Asset mesh layout** (`assets_mesh.py` is unfinished; raw dump in the session): indexed polygon mesh with
+  f64 values; streams `parametricUVW` (fmt 3, f64×3 per vertex: `asphalt_crack_01` = rectangle
+  ±0.4048 × ±1.0975 m), `parametricTangent/Binormal`, `materialManifold[0..2]` (f64 per face-vertex, all
+  6357 here), `materialParamsIndex` (0), `lsa5point`; material `asphalt_cracks_material` (`RunwayOnlay5.1`,
+  `onlay = true`, `priorBias`, `shaderDefine USE_PARAMETRIC_UVW`).
+- **assets.assets has its own parameter table** (`assets_params.py`): 8,791 entries (same entry layout as
+  surface5) right before B. Entry 6357 is a full 3D rotation/scale (e.g. rows (0.0975, 0.0188, −0.157),
+  (0.0219, −0.092, 0.312), (−0.009, −0.034, −0.937), translation (−1.21, 0.97, 7.83)); applied to the
+  asset's `parametricUVW` it gives U ≈ −1.2…−1.26, V ≈ 0.92…1.0, W ≈ 6.7…8.9, bounds U −0.78…−0.18,
+  V 0.37…0.57 – again outside.
+- **Positions as input** for the onlay blocks (`surface5_onlay_p.py`, `P` local / world): 0 vertices inside
+  the bounds; `parametricUVW` reaches only 132/2260 and 30–60/2706 in two blocks.
+- **Conclusion**: across all tests, mapped vertices practically never fall inside the `minU…maxV` bounds,
+  even where the visual result is plausible (tyre marks). The bounds are therefore probably **not** the U/V
+  range of the mapped vertices (perhaps the region in the *source* scene or a mip/atlas hint), and
+  "inside the bounds" is not a valid test. Further U/V work must be judged visually (render a decal with a
+  candidate rule and compare with the ME), e.g. one `markingRunway` asset at the EDDH threshold.
+
+## 2026-11-23 (end of day): texture selection still open
+
+- `assetIndex` belongs to another block in the same descriptor range (115 values, all 3380 = asset name
+  `_eu_02` from the catalogue, `surface5_decal_names.py` now parses it forward correctly); the
+  `RunwayOnlay5.1` blocks themselves have no asset index. The descriptor range between two category names
+  can contain the fields of several blocks – a proper block delimiter is still needed for a reader.
+- The extra `f64[6]` of every parameter entry are zero (sample of 7,968 entries).
+- The W translation of the entries (`surface5_entry_w.py`) is not a texture-array slice: RunwayOnlay
+  −17.4, −17.6, 0, −15.5, 3.0 …; OnlayMarks 0, −2.4, 3.0; Runway ±53.6, ±245.3, 23.0.
+- So which texture of the `!fabric` array a decal vertex uses is still unknown (not in the entry, not in the
+  block material, not in `assetIndex`). Remaining candidates: the `materialIndex`/`colorIndex` of the
+  source asset materials in `assets.assets` (e.g. `asphalt_cracks_material`), and the export pre-processors
+  named in `materials.lma.lua` (`paletteVRunway51`, `paletteURandomize`, `baseColorRunway51`).

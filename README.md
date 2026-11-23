@@ -15,9 +15,9 @@ and no extra tools, and it changes nothing in DCS. DCS does not need to be runni
   chart style.
 - **Satellite** view for terrains with supported colour clipmaps: DCS's own ground textures, selected by zoom,
   with coarser imagery filling gaps and land use where no imagery is available. Streets and roof patterns may
-  already be part of the texture. From zoom 11 the roads, railways, buildings, trees, forests and the paved
-  airfield areas with runways and taxiways are drawn on top, similar to the Mission Editor; the exact runway
-  markings and water effects are not included yet. The settlement areas of the map layers are hidden here.
+  already be part of the texture. From zoom 11 the roads, railways, buildings, trees and forests are drawn on
+  top, and the airfields from DCS's own runway geometry (asphalt texture, markings and tyre marks; the
+  markings in a uniform colour), similar to the Mission Editor; water effects are not included. The settlement areas of the map layers are hidden here.
 - **DCS satellite**: the same DCS ground imagery without the drawn scenery. It is meant to show only what DCS
   itself renders and gains more DCS layers over time; today it shows the ground textures alone. The default-season textures are used. Existing overlays can be toggled on top;
   turn off the water, road and airfield graphics layers to inspect the ground texture itself.

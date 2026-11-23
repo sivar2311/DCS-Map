@@ -15,9 +15,10 @@ DCS-Mission und keine zusätzlichen Programme und ändert nichts an DCS. DCS mus
   Höhenlinien und Kartenstil.
 - **Satellitenansicht** für Terrains mit unterstützten Farb-Clipmaps: DCS-eigene Bodentexturen, passend zur
   Zoomstufe. Gröbere Texturen füllen Abdeckungslücken; ohne Bilddaten erscheint die Landnutzung. Straßen und
-  Dachmuster können bereits Teil der Textur sein. Ab Zoomstufe 11 werden Straßen, Bahnstrecken, Gebäude, Bäume,
-  Wälder und die befestigten Flugplatzflächen mit Start- und Rollbahnen ähnlich wie im Mission Editor
-  darübergezeichnet; die genauen Pistenmarkierungen und Wassereffekte fehlen noch. Die Ortsflächen der
+  Dachmuster können bereits Teil der Textur sein. Ab Zoomstufe 11 werden Straßen, Bahnstrecken, Gebäude, Bäume und
+  Wälder darübergezeichnet, die Flugplätze aus der DCS-eigenen Pistengeometrie (Asphalttextur, Markierungen
+  und Reifenspuren; die Markierungen in einheitlicher Farbe), ähnlich wie im Mission Editor; Wassereffekte
+  fehlen. Die Ortsflächen der
   Kartenebenen sind hier ausgeblendet.
 - **DCS-Satellit**: dieselben DCS-Bodentexturen ohne die nachgezeichneten Objekte. Diese Ansicht soll nur zeigen,
   was DCS selbst rendert, und bekommt nach und nach weitere DCS-Ebenen; derzeit zeigt sie nur die Bodentexturen. Verwendet werden die Texturen der Standardjahreszeit.
