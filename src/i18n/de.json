@@ -15,7 +15,7 @@
   "style.topo": "Topografisch",
   "style.chart": "Kartenstil",
   "style.satellite": "Satellit",
-  "style.dcssat": "DCS-Satellit",
+  "style.vectorsat": "Vektorgelände",
   "layer.water": "Gewässer",
   "layer.towns": "Ortsflächen",
   "layer.power": "Stromleitungen",

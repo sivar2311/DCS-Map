@@ -13,17 +13,18 @@ DCS-Mission und keine zusätzlichen Programme und ändert nichts an DCS. DCS mus
 **Karten ansehen**
 - Jede installierte Map in vier Ansichten: Landnutzung, Karte des Missionseditors, topografische Karte mit
   Höhenlinien und Kartenstil.
-- **Satellitenansicht** für Terrains mit unterstützten Farb-Clipmaps: DCS-eigene Bodentexturen, passend zur
+- **Satellitenansicht** für Terrains mit unterstützten Farb-Clipmaps oder virtuellen Texturen: DCS-eigene Bodentexturen, passend zur
   Zoomstufe. Gröbere Texturen füllen Abdeckungslücken; ohne Bilddaten erscheint die Landnutzung. Straßen und
-  Dachmuster können bereits Teil der Textur sein. Ab Zoomstufe 11 werden Straßen, Bahnstrecken, Gebäude, Bäume und
-  Wälder darübergezeichnet, die Flugplätze aus der DCS-eigenen Pistengeometrie (Asphalttextur, Markierungen
-  und Reifenspuren; die Markierungen in einheitlicher Farbe), ähnlich wie im Mission Editor; Wassereffekte
-  fehlen. Die Ortsflächen der
-  Kartenebenen sind hier ausgeblendet.
-- **DCS-Satellit**: dieselben DCS-Bodentexturen ohne die nachgezeichneten Objekte. Diese Ansicht soll nur zeigen,
-  was DCS selbst rendert, und bekommt nach und nach weitere DCS-Ebenen; derzeit zeigt sie nur die Bodentexturen. Verwendet werden die Texturen der Standardjahreszeit.
-  Die vorhandenen Overlays lassen sich darüberlegen; zum Prüfen der reinen Bodentextur die Gewässer-, Straßen-
-  und Flugplatzgrafik-Ebenen ausschalten.
+  Dachmuster können bereits Teil der Textur sein. Auf Zoomstufen 8–10 erscheinen vereinfachte Straßen,
+  Bahnstrecken, Waldflächen und Flugplatzbeläge sowie aus Gebäudeplatzierungen abgeleitete Siedlungsflächen.
+  Ab Zoomstufe 11 folgen einzelne Gebäude, Bäume und weitere Details. Unterstützte Straßen- und Bahnbrücken
+  werden aus ihren originalen texturierten Modellen statt als Dachrechtecke gezeichnet;
+   unterstützte moderne und ältere Pisten und Rollwege verwenden originale DCS-Materialtexturen,
+  mit nativen Nahaufnahmen bis Zoom 21. Für andere Flugplätze bleibt die vereinfachte Darstellung erhalten.
+  Wassereffekte fehlen, und die Ortsflächen der Kartenebenen sind ausgeblendet.
+   Verwendet werden die Texturen der Standardjahreszeit; auf Caucasus sind es die virtuellen Sommertexturen.
+- **Vektorgelände**: Landnutzungsfarben und dezente Geländeschattierung statt Satelliten-Bodentexturen,
+  mit derselben zoomabhängigen Szenerie wie „Satellit“. Auch ohne unterstützte Satellitenbilder verfügbar.
 - Ebenen zum Ein- und Ausschalten: Straßen, Bahnlinien, Gewässer, Grenzen, Stromleitungen, MGRS-Gitter,
   Ortsnamen, Funkfeuer.
 - Die Flugplätze als Symbole wie auf einer Übersichtskarte. Beim Hineinzoomen erscheint der Flugplatz selbst:
@@ -70,7 +71,7 @@ dcs-map-viewer.exe --map GermanyColdWar --ll 53.630,9.988 --zoom 12 --style mema
 | `--map` | Name des Terrain-Ordners |
 | `--ll <lat>,<lon>` oder `--center <x>,<z>` | Kartenmitte (Breite/Länge oder DCS-Koordinaten in Metern) |
 | `--zoom <n>` | Zoomstufe, 0 = 8192 m/px … 15 = 0,25 m/px |
-| `--style` | `landuse`, `memap`, `topo`, `chart`, `satellite`, `dcssat` (wenn verfügbar) |
+| `--style` | `landuse`, `memap`, `topo`, `chart`, `vectorsat`, `satellite` (wenn verfügbar) |
 | `--layers` | Liste mit Kommas: `water`, `towns`, `power`, `rail`, `roads`, `borders`, `mgrs`, `lines`, `placenames`, `navaids` |
 
 ## Unter Ubuntu starten

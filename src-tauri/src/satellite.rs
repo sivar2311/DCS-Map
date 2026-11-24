@@ -1,14 +1,15 @@
-//! Read-only colour clipmap catalogue and bounded decoded-tile cache.
+//! Read-only ground imagery catalogue and bounded decoded-tile cache.
 //! Default-season directories only; imagery is an opaque ground layer, not the
 //! Mission Editor's additional surface materials, water shader or 3D objects.
 
 use dcs_core::clipmap::Clipmap;
+use dcs_core::virtual_texture::{VirtualTexture, LAST_MIP, PAGE_PX};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const CACHE_BYTES: usize = 32 * 1024 * 1024;
-type Key = (usize, usize); // source, flat entry
+type Key = (usize, usize); // clipmap source or virtual mip, entry
 type Pixels = Option<Arc<[u8]>>;
 
 #[derive(Default)]
@@ -35,6 +36,7 @@ impl Cache {
 #[derive(Default)]
 pub struct Satellite {
     sources: Vec<Clipmap>,
+    virtual_texture: Option<VirtualTexture>,
     cache: Mutex<Cache>,
 }
 
@@ -53,8 +55,8 @@ fn named_dir(path: &Path, name: &str) -> Option<PathBuf> {
 impl Satellite {
     pub fn open(terrain: &Path) -> Self {
         let mut out = Self::default();
-        let Some(root) = named_dir(terrain, "clipmaps").and_then(|p| named_dir(&p, "colortexture")) else { return out };
-        for dir in children(&root) {
+        let root = named_dir(terrain, "clipmaps").and_then(|p| named_dir(&p, "colortexture"));
+        for dir in root.into_iter().flat_map(|p| children(&p)) {
             let name = dir.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
             // Seasonal siblings such as 4m(winter) must not overlap the default set.
             if !name.strip_suffix('m').is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())) {
@@ -68,10 +70,16 @@ impl Satellite {
                 }
             }
         }
+        if out.sources.is_empty() {
+            match VirtualTexture::open(terrain) {
+                Ok(source) => out.virtual_texture = source,
+                Err(e) => eprintln!("virtual texture {}: {e}", terrain.display()),
+            }
+        }
         out
     }
 
-    pub fn available(&self) -> bool { !self.sources.is_empty() }
+    pub fn available(&self) -> bool { !self.sources.is_empty() || self.virtual_texture.is_some() }
 
     fn pixels(&self, key: Key) -> Pixels {
         if let Some(p) = self.cache.lock().unwrap().tiles.get(&key) { return p.clone(); }
@@ -87,10 +95,14 @@ impl Satellite {
     }
 
     /// North-up RGBA. Missing imagery stays transparent for the land-use fallback.
-    /// Mips avoid decoding fine textures for a distant view; finer base sources win
-    /// ties. Coarser sources fill sparse coverage and failed payloads.
+    /// Mips avoid decoding fine textures for a distant view. At the same effective
+    /// resolution, prefer sources with regional coverage over small detail patches.
     pub fn render(&self, x0: f64, z0: f64, x1: f64, z1: f64, mpp: f64) -> Vec<u8> {
         let mut out = vec![0; 256 * 256 * 4];
+        if let Some(source) = &self.virtual_texture {
+            self.render_virtual(source, &mut out, x1, z0, mpp);
+            return out;
+        }
         let mut candidates = Vec::new();
         for (s, source) in self.sources.iter().enumerate() {
             let level = source.levels.iter().rposition(|l| l.resolution <= mpp).unwrap_or(0);
@@ -107,9 +119,35 @@ impl Satellite {
             // Best available mip <= output resolution, then progressively coarser.
             let rank = |r: f64| if r <= mpp { (0, -r) } else { (1, r) };
             rank(ar).partial_cmp(&rank(br)).unwrap()
+                .then_with(|| {
+                    let regional = |source: usize, mip: usize| {
+                        let level = &self.sources[source].levels[mip];
+                        regional_coverage(level.extent(), level.resolution)
+                    };
+                    regional(b, lb).cmp(&regional(a, la))
+                })
                 .then_with(|| self.sources[a].res_m.total_cmp(&self.sources[b].res_m))
                 .then_with(|| a.cmp(&b))
         });
+        self.render_clipmap_levels(out, x1, z0, mpp, candidates)
+    }
+
+    #[allow(dead_code)] // used by the offline satellite_preview example
+    pub fn clipmap_inventory(&self) -> Vec<(String, Vec<(f64, [f64; 4])>)> {
+        self.sources.iter().map(|s| (
+            s.path.display().to_string(),
+            s.levels.iter().map(|l| (l.resolution, l.extent())).collect()
+        )).collect()
+    }
+
+    #[allow(dead_code)] // used by the offline satellite_preview example
+    pub fn render_clipmap_level(&self, source: usize, level: usize, north: f64, west: f64, mpp: f64) -> Option<Vec<u8>> {
+        self.sources.get(source)?.levels.get(level)?;
+        Some(self.render_clipmap_levels(vec![0; 256 * 256 * 4], north, west, mpp, [(source, level)]))
+    }
+
+    fn render_clipmap_levels(&self, mut out: Vec<u8>, x1: f64, z0: f64, mpp: f64,
+                             candidates: impl IntoIterator<Item = (usize, usize)>) -> Vec<u8> {
         let mut filled = 0;
         for (s, mip) in candidates {
             let level = &self.sources[s].levels[mip];
@@ -137,6 +175,51 @@ impl Satellite {
         }
         out
     }
+
+    fn render_virtual(&self, source: &VirtualTexture, out: &mut [u8], x1: f64, z0: f64, mpp: f64) {
+        // At overview zooms prefer the larger, lower-resolution pages. At close
+        // zooms the smaller pages provide more detail where they cover the ground.
+        let preferred = source.levels.iter().rposition(|l| l.span / PAGE_PX as f64 <= mpp)
+            .unwrap_or(0);
+        let order = (preferred..source.levels.len()).chain((0..preferred).rev());
+        let mut filled = 0;
+        for i in order {
+            let level = &source.levels[i];
+            let mip = ((mpp * PAGE_PX as f64 / level.span).log2().floor() as usize).min(LAST_MIP);
+            let size = PAGE_PX >> mip;
+            let mut tiles = HashMap::new();
+            for row in 0..256 {
+                let x = x1 - (row as f64 + 0.5) * mpp;
+                for col in 0..256 {
+                    let dst = (row * 256 + col) * 4;
+                    if out[dst + 3] != 0 { continue; }
+                    let z = z0 + (col as f64 + 0.5) * mpp;
+                    let Some((entry, px, py)) = level.locate(x, z, size) else { continue };
+                    let pixels = tiles.entry(entry).or_insert_with(|| {
+                        let key = (mip, entry);
+                        if let Some(p) = self.cache.lock().unwrap().tiles.get(&key) { return p.clone(); }
+                        let p = source.pixels(entry, mip).ok().map(Arc::from);
+                        self.cache.lock().unwrap().insert(key, p.clone());
+                        p
+                    });
+                    if let Some(p) = pixels {
+                        let src = (py * size + px) * 3;
+                        out[dst..dst + 3].copy_from_slice(&p[src..src + 3]);
+                        out[dst + 3] = 255;
+                        filled += 1;
+                    }
+                }
+            }
+            if filled == 256 * 256 { break; }
+        }
+    }
+}
+
+/// World-space rule: never rank based on the current viewer tile's intersection.
+/// The same source wins on either side of a viewer tile boundary.
+fn regional_coverage([south, west, north, east]: [f64; 4], resolution: f64) -> bool {
+    let span = (1024. * resolution).clamp(16_384., 32_768.);
+    north - south >= span && east - west >= span
 }
 
 #[cfg(test)]

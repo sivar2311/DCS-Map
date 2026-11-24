@@ -30,6 +30,10 @@ pub struct SceneNode {
     pub bbox: [f64; 6],
 }
 
+impl SceneNode {
+    pub fn instance_count(&self) -> usize { self.n }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Instance {
     pub model: String,

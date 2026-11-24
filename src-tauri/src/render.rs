@@ -15,11 +15,12 @@ pub const TILE: usize = 256;
 /// zoom 0 = 8192 m/px (one tile covers 2097 km); zoom 10 = 8 m/px; MAX_ZOOM 15 = 0.25 m/px.
 /// Triangles are rasterised at every zoom, so edges stay sharp; the finest DCS mesh detail is about 1 m.
 pub const MAX_ZOOM: u32 = 15;
+/// Native close-up tiles for DCS runway materials (~4 mm/px at zoom 21).
+pub const DCS_SAT_MAX_ZOOM: u32 = 21;
 pub const TOP_MPP: f64 = 8192.0;
 
-/// `satellite`: DCS ground imagery plus drawn scenery (vector); `dcssat`: DCS ground imagery with only what DCS
-/// itself renders (the faithful variant, grows as more DCS layers are read)
-pub const STYLES: [&str; 6] = ["landuse", "memap", "topo", "chart", "satellite", "dcssat"];
+/// `satellite`: DCS ground imagery plus drawn scenery and original runway materials.
+pub const STYLES: [&str; 6] = ["landuse", "memap", "topo", "chart", "satellite", "vectorsat"];
 pub const OVERLAYS: [&str; 8] = dcs_core::sup5::LAYERS;
 
 pub fn mpp(zoom: u32) -> f64 {
@@ -79,6 +80,22 @@ fn colour(style: &str, t: u32, h: f64, sh: f64) -> [f32; 3] {
             } else {
                 [255., 255., 255.]
             }
+        }
+        "vectorsat" => {
+            let c = if water { [65., 94., 104.] }
+                else if paved(t) { [122., 121., 113.] }
+                else if t & 1024 != 0 { [75., 97., 63.] }
+                else if t & 64 != 0 { [119., 111., 98.] }
+                else if t & 512 != 0 { [116., 126., 89.] }
+                else { [133., 140., 101.] };
+            let k = if water { 1. } else { (0.78 + 0.22 * sh) as f32 };
+            c.map(|v| v * k)
+        }
+        "vector-palette-mask" => {
+            let class = if water { 0. } else if paved(t) { 1. }
+                else if t & 1024 != 0 { 2. } else if t & 64 != 0 { 3. }
+                else if t & 512 != 0 { 4. } else { 5. };
+            [class, (100. * sh) as f32, 0.]
         }
         _ => {
             let c = if water {

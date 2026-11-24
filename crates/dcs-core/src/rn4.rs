@@ -20,6 +20,8 @@ pub struct Road {
     pub kind: u8,
     /// 2 road, 1 rail
     pub class: u8,
+    /// Node identifiers at the first and last geometry point.
+    pub nodes: [u32; 2],
     /// (x north, z east)
     pub pts: Vec<(f64, f64)>,
     pub minx: f64,
@@ -75,7 +77,8 @@ pub fn read(path: &std::path::Path) -> std::io::Result<Network> {
         if !(2..=100_000).contains(&n) || q + 24 * n + 4 > m.len() || u32le(&m, q + 24 * n) as usize != n {
             continue;
         }
-        let mut r = Road { kind, class, pts: Vec::with_capacity(n), minx: f64::MAX, minz: f64::MAX, maxx: f64::MIN, maxz: f64::MIN };
+        let mut r = Road { kind, class, nodes: [u32le(&m, h + 4), u32le(&m, h + 8)],
+            pts: Vec::with_capacity(n), minx: f64::MAX, minz: f64::MAX, maxx: f64::MIN, maxz: f64::MIN };
         let mut ok = true;
         for j in 0..n {
             let (x, z) = (f64le(&m, q + 24 * j), f64le(&m, q + 24 * j + 16));

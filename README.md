@@ -13,14 +13,18 @@ and no extra tools, and it changes nothing in DCS. DCS does not need to be runni
 **Browse the maps**
 - Every installed terrain, in four looks: land use, Mission Editor map, topographic map with contour lines, and
   chart style.
-- **Satellite** view for terrains with supported colour clipmaps: DCS's own ground textures, selected by zoom,
+- **Satellite** view for terrains with supported colour clipmaps or virtual textures: DCS's own ground textures, selected by zoom,
   with coarser imagery filling gaps and land use where no imagery is available. Streets and roof patterns may
-  already be part of the texture. From zoom 11 the roads, railways, buildings, trees and forests are drawn on
-  top, and the airfields from DCS's own runway geometry (asphalt texture, markings and tyre marks; the
-  markings in a uniform colour), similar to the Mission Editor; water effects are not included. The settlement areas of the map layers are hidden here.
-- **DCS satellite**: the same DCS ground imagery without the drawn scenery. It is meant to show only what DCS
-  itself renders and gains more DCS layers over time; today it shows the ground textures alone. The default-season textures are used. Existing overlays can be toggled on top;
-  turn off the water, road and airfield graphics layers to inspect the ground texture itself.
+  already be part of the texture. At zooms 8–10, simplified roads, railways, forests, airfield pavement and
+  settlement areas derived from building placements are drawn on top. From zoom 11, roads, railways,
+   individual buildings, trees and forests are drawn in more detail.
+   Supported road and rail bridges use their original textured models instead of roof rectangles.
+   Supported modern and legacy runways and taxiways use original DCS material textures,
+   with native close-ups through zoom 21. Other airfields retain the simplified rendering. Water effects
+  are not included, and the settlement overlay is hidden here.
+   Default-season textures are used; on Caucasus these are the summer virtual textures.
+- **Vector terrain**: land-use colours and subtle terrain shading instead of satellite ground textures, with the
+  same zoom-dependent scenery as Satellite. Available even on terrains without supported satellite imagery.
 - Layers you can switch on and off: roads, railways, water, borders, power lines, MGRS grid, place names, navaids.
 - The airfields as symbols, as on a general map. Closer in, the airfield itself appears: runways with their
   designators, taxiways, buildings and the parking stand numbers.
@@ -65,7 +69,7 @@ dcs-map-viewer.exe --map GermanyColdWar --ll 53.630,9.988 --zoom 12 --style mema
 | `--map` | terrain folder name |
 | `--ll <lat>,<lon>` or `--center <x>,<z>` | map centre (latitude/longitude or DCS coordinates in metres) |
 | `--zoom <n>` | zoom level, 0 = 8192 m/px … 15 = 0.25 m/px |
-| `--style` | `landuse`, `memap`, `topo`, `chart`, `satellite`, `dcssat` (when available) |
+| `--style` | `landuse`, `memap`, `topo`, `chart`, `vectorsat`, `satellite` (when available) |
 | `--layers` | comma list: `water`, `towns`, `power`, `rail`, `roads`, `borders`, `mgrs`, `lines`, `placenames`, `navaids` |
 
 ## Running on Ubuntu

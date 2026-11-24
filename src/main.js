@@ -35,28 +35,41 @@ function tileUrl(layer) {
   return `${TILE_BASE}/${encodeURIComponent(info.name)}/${layer}/{z}/{x}/{y}.png`;
 }
 
-function tileOpts(z) {
-  return { maxNativeZoom: info.max_zoom, maxZoom: info.max_zoom + 1, tileSize: 256, noWrap: true, keepBuffer: 1, zIndex: z };
+function tileOpts(z, layer) {
+  const closeUp = layer === 'satellite';
+  const native = closeUp ? info.dcs_sat_max_zoom : info.max_zoom;
+  return { maxNativeZoom: native, maxZoom: closeUp || !layer ? info.dcs_sat_max_zoom : native + 1,
+    tileSize: 256, noWrap: true, keepBuffer: 1, zIndex: z };
 }
 
 function setStyle(s) {
   style = s; store.set('style', s);
   if (base) map.removeLayer(base);
-  base = L.tileLayer(tileUrl(s), tileOpts(1)).addTo(map);
-  if (map && map._loaded) applyLayers();   // the towns overlay depends on the style (not before the map has a view)
+  const opts = tileOpts(1, s);
+  map.setMaxZoom(opts.maxZoom);
+  base = L.tileLayer(tileUrl(s), opts).addTo(map);
+  if (map && map._loaded) applyLayers();   // overlays depend on the style
 }
+
+const vectorLayerAvailable = (k) => available.includes(k)
+  && !((style === 'satellite' || style === 'vectorsat') && k === 'towns');
 
 function applyLayers() {
   store.set('layers', [...enabled]);
   OVERLAYS.forEach(([k], i) => {
-    // the settlement areas would hide the houses of the satellite view
-    const on = enabled.has(k) && available.includes(k) && !(k === 'towns' && (style === 'satellite' || style === 'dcssat'));
+    const on = enabled.has(k) && vectorLayerAvailable(k);
     if (on && !overlayLayers[k]) overlayLayers[k] = L.tileLayer(tileUrl(k), tileOpts(10 + i));
     if (overlayLayers[k]) {
       if (on && !map.hasLayer(overlayLayers[k])) overlayLayers[k].addTo(map);
       if (!on && map.hasLayer(overlayLayers[k])) map.removeLayer(overlayLayers[k]);
     }
   });
+  for (const [k] of OVERLAYS) {
+    const cb = $('layers').querySelector(`input[data-k="${k}"]`);
+    if (!cb) continue;
+    cb.disabled = !vectorLayerAvailable(k);
+    cb.closest('label').classList.toggle('na', cb.disabled);
+  }
   updateLabels();
 }
 
@@ -67,7 +80,7 @@ const kindOk = (a) => kindsOn.has(a.kind);
 
 function renderLayerPanel() {
   const row = ([k], ok) => `<label class="${ok ? '' : 'na'}"><input type="checkbox" data-k="${k}" ${enabled.has(k) ? 'checked' : ''} ${ok ? '' : 'disabled'}> ${t(`layer.${k}`)}</label>`;
-  $('layers').innerHTML = `<h4>${t('layers.me')}</h4>` + OVERLAYS.map((o) => row(o, available.includes(o[0]))).join('')
+  $('layers').innerHTML = `<h4>${t('layers.me')}</h4>` + OVERLAYS.map((o) => row(o, vectorLayerAvailable(o[0]))).join('')
     + `<h4>${t('layers.labels')}</h4>` + LABELS.map((o) => row(o, true)).join('');
   $('layers').querySelectorAll('input[data-k]').forEach((cb) => {
     cb.onchange = () => { cb.checked ? enabled.add(cb.dataset.k) : enabled.delete(cb.dataset.k); applyLayers(); };
@@ -181,8 +194,8 @@ function drawAirfields(b, z) {
   const lab = labelLayers.afmap;
   lab.clearLayers();
   const on = enabled.has('afmap');
-  // the satellite tiles draw pavement, runways, taxiways and buildings themselves from zoom 11
-  const satDetail = style === 'satellite' && z >= 11;
+  // Neither satellite style needs chart geometry over its own pavement.
+  const vectorGeometry = !((style === 'satellite' || style === 'vectorsat') && z >= 8);
   if (!on && !(enabled.has('airfields') && z >= 11)) return;
   const pos = Object.fromEntries(fields.map((a) => [a.name, a]));
   let n = 0;
@@ -199,7 +212,7 @@ function drawAirfields(b, z) {
     if (!b.intersects(o._bb)) continue;
     for (const r of o.runways) {
       const dx = r.b[0] - r.a[0], dz = r.b[1] - r.a[1], L_ = Math.hypot(dx, dz) || 1;
-      if (on && z >= 9 && !satDetail) {
+      if (on && z >= 9 && vectorGeometry) {
         const nx = -dz / L_ * r.w / 2, nz = dx / L_ * r.w / 2;
         const poly = [[r.a[0] + nx, r.a[1] + nz], [r.b[0] + nx, r.b[1] + nz], [r.b[0] - nx, r.b[1] - nz], [r.a[0] - nx, r.a[1] - nz]];
         L.polygon(poly, r.grass ? { renderer: afCanvas, interactive: false, color: '#2f6b1f', weight: 1.2, dashArray: '5,3', fillColor: '#a9cf8a', fillOpacity: 1 }
@@ -215,8 +228,8 @@ function drawAirfields(b, z) {
       }
     }
     if (!on) continue;
-    if (z >= 11 && !satDetail) for (const t of o.taxi) L.polyline(t, { renderer: afCanvas, interactive: false, color: '#7a7a7a', weight: 1 }).addTo(afVec);
-    if (z >= 12 && !satDetail) for (const bl of o.buildings) L.polygon(bl, { renderer: afCanvas, interactive: false, stroke: false, fillColor: '#000', fillOpacity: 1 }).addTo(afVec);
+    if (z >= 11 && vectorGeometry) for (const t of o.taxi) L.polyline(t, { renderer: afCanvas, interactive: false, color: '#7a7a7a', weight: 1 }).addTo(afVec);
+    if (z >= 12 && vectorGeometry) for (const bl of o.buildings) L.polygon(bl, { renderer: afCanvas, interactive: false, stroke: false, fillColor: '#000', fillOpacity: 1 }).addTo(afVec);
     if (z >= 12) {
       for (const [x, zz, nm] of o.stands) {
         if (!b.contains([x, zz]) || ++n > 2000) continue;

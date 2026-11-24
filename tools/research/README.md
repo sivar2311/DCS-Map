@@ -8,6 +8,15 @@ surface5 runway blocks, material-parameter table).
 
 | Script | What it shows |
 |---|---|
+| `compare_dcs_sat.py` | Aligns a Mission Editor SAT screenshot to a viewer preview from shared pixel landmarks; writes reference, preview and difference side by side |
+| `surface5_material_bindings.py` | Parses all material bindings and texture-array names in the checked GermanyColdWar build |
+| `render_eddh_materials.py` | Renders original DCS pavement and marking textures at EDDH from the resolved bindings; compare the result using `compare_dcs_sat.py` |
+| `composite_runway_preview.py` | Composites textured triangles exported by the Rust `runway_material_preview` example onto matching ground-only tiles |
+| `surface5_transport_preview.py` | Shows original road and rail mesh coverage in diagnostic colours using `baseIndex` and `Pbase`; see `docs/transport-surfaces.md` |
+| `render_road_splat.py` | Tests original blend, mask and close-up DDS textures on the EDDH road geometry; offline shader hypothesis |
+| `render_ref_model.py` | Renders placed original `VaryHouseLod5.1` meshes from `.ref` with their diffuse DDS; bridge and house checks in `docs/scenery-objects.md` |
+| `render_terrain_objects.py` | Discovers `scn5` placements, `.ref` model records and material assets automatically; exports an optional material manifest |
+| `audit_terrain_objects.py` | Scans the scene model catalogues of all installed terrains, groups unsupported formats and missing inputs, and can render an automatic sample per terrain |
 | `rn4_header.py` | rn4 header: class, version, edge type table, half-edge table |
 | `rn4_edges.py` | finds edge records statistically in a window; header marker and type byte histogram (basis of `crates/dcs-core/src/rn4.rs`) |
 | `onlay_strings.py` | onlay.sup4 header: descriptor names and string frequencies |

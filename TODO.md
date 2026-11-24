@@ -11,11 +11,9 @@
 - [ ] Thumbnails are SVGs (0.6-5 MB): if scrolling stutters, write small preview PNGs when drawing.
 - [ ] Compare the SVG display in the viewer with the saved resvg PNG on a few sheets.
 - [ ] Placeholder for missing codes (`XXXX` or `----`), name and licence of the viewer: owner decisions.
-- [ ] **DCS satellite (`dcssat`), paused 2026-11-22**: draw what DCS itself renders, from DCS's own layers.
-      Runway surfaces are `Runway5.1` / `RunwayOnlay5.1` / `OnlayMarks5.1` blocks of `surface5` (not
-      `onlay.sup4`, which is radar points). Material-parameter table found; the mapping of `parametricUVW`
-      to texture U/V is still open. State, evidence and next steps: `docs/handover.md`,
-      `docs/airfield-surfaces.md`; probes: `tools/research/`.
+- [ ] **Satellite runway materials**: verify pavement masks and blending against the Mission Editor.
+      Supported modern and legacy exports already render original diffuse textures in the Satellite view.
+      Format, evidence and reproduction: `docs/airfield-surfaces.md`.
 - [ ] **SAT airfields**: DCS runway blocks drawn with planar asphalt (16 m repeat assumed) and fixed marking
       colours; checked at EDDH only. Fallback rn5 bands: asphalt width 0.7 × type width.
 - [ ] **SAT forests**: drawn from TRITYPE bit 1024 with generated crowns; `surfaceDetails/<Map>.sd5` (real

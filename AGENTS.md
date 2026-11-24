@@ -67,8 +67,6 @@ A separate repository holds the **Python chart generator** (`build_charts.py`, `
   The ME's own runway materials/markings (surface5 `Runway5.1` / `RunwayOnlay5.1` blocks, see `docs/handover.md`) are not read yet. The `towns` overlay is hidden on SAT.
   Buildings: size rule plus "reaches below ground (box bottom < -0.05 m) or named like a building"
   (`dcs_charts::extract::building_rx`), so static aircraft, vehicles and ships are not drawn as buildings.
-- Style `dcssat` (*DCS-Satellit*): the same clipmap ground without `scenery.rs`; meant to grow into a
-  DCS-faithful rendering from DCS's own layers (surface5 runway/onlay blocks, `misc/materials.lma.lua`, `misc/assets.assets`, `vfsTextures`), no vector imitations.
 - `src-tauri/src/render.rs`: renders 256 px tiles live. Base styles `landuse`, `memap`, `topo` (hypsometric tint, contours), `chart`: colour from the TRITYPE bits (table in `AGENTS.md`) times hillshade. Overlays: vector layers of the ME map, drawn with tiny-skia.
 - `crates/dcs-core/src/sup5.rs`: reads `map/<Map>.sup5` into layers (roads, rail, water, towns, borders, power, mgrs, lines); per-map corrections from `me_map_layers` in the preset. native down to 0.25 m/px (zoom 15); triangles are rasterised at every zoom, so edges stay sharp.
 - Tiles are served on the custom protocol `tile://localhost/<map>/<layer>/<z>/<x>/<y>.png` (`<layer>` = style or overlay) (`http://tile.localhost/…` on Windows).

@@ -80,6 +80,22 @@ the output row axis. Bounds are half-open; use floor for negative world coordina
 including Nevada's `Clipmaps`. Only resolution directories named `<number>m` are used;
 seasonal siblings are deliberately excluded from this default-season view.
 
+Caucasus has no `clipmaps/colortexture` directory in the checked DCS installation.
+Its `VirtualTextures/colortexture.vti` identifies itself as `lVirtualTextureIndexFile4`.
+All 12,679 `land_*.png` names in that index match members with an added `.dds` suffix
+in `vfstextures/LandTexturesSummer.zip`. The viewer uses this archive in both styles
+when no supported clipmaps are present. Its central directory is indexed once, and
+only requested entries are inflated.
+
+For the supported v4 land/sea layout, the count at byte 172 is followed by that
+many four-byte lookup entries. Next come the page count and records: tag `2`,
+length-prefixed name, signed x/z indices, two other words, and six `f32` bounds
+`[min_x, min_y, min_z, max_x, max_y, max_z]`. The observed land bounds place
+the 256×256 DXT5 DDS pages on zero-origin grids with spans of 9,828 and 39,312 m.
+As with clipmaps, DDS columns run north and rows east. Grid placement and
+orientation were checked on the rendered Batumi coast. The coarser grid serves
+overviews and fills gaps; DDS mips are selected by zoom.
+
 The best mip no coarser than the display pixel is preferred, with finer base sources
 breaking ties. Coarser sources fill missing coverage or unreadable payloads. Uncovered
 pixels fall back to the existing land-use renderer. Decoded RGB tiles use a bounded
@@ -87,7 +103,7 @@ pixels fall back to the existing land-use renderer. Decoded RGB tiles use a boun
 finest imagery uses nearest-neighbour sampling and does not create additional detail.
 
 The frontend receives `satellite` among a map's styles only if at least one supported
-colour clipmap index was found. Existing labels and vector overlays remain toggleable.
+colour clipmap index or supported virtual-texture source was found. Existing labels and vector overlays remain toggleable.
 The source catalogue/cache lasts for the app session; restart after changing DCS files.
 
 ## Checks

@@ -5,11 +5,14 @@
 
 mod extract_bg;
 mod home;
+mod object_pass;
 mod overview;
 mod render;
+mod runway_pass;
 mod satellite;
 mod scenery;
 mod sheets;
+mod vector_colours;
 
 use dcs_core::{projection, rn5, sup5, surface};
 
@@ -28,6 +31,8 @@ struct MapData {
     /// Mission Editor vector map, read on first use
     layers: OnceLock<HashMap<&'static str, sup5::Layer>>,
     satellite: OnceLock<satellite::Satellite>,
+    vector_colours: vector_colours::Colours,
+    runway_pass: OnceLock<Option<runway_pass::RunwayPass>>,
     /// buildings and trees of the scene file, drawn over the satellite ground
     scenery: OnceLock<Option<scenery::Scenery>>,
     /// boxes (min x, min z, max x, max z) of airfields the chart generator classified as grass
@@ -130,7 +135,7 @@ fn load(state: &AppState, name: &str) -> Result<Arc<MapData>, String> {
     let surface = Surface::open(path.to_str().unwrap()).map_err(|e| format!("{}: {e}", path.display()))?;
     let projection = Projection::fit(&projection::beacon_samples(dir.to_str().unwrap()));
     let grass = grass_boxes(name);
-    let md = Arc::new(MapData { dir, surface, projection, layers: OnceLock::new(), satellite: OnceLock::new(), scenery: OnceLock::new(), grass });
+    let md = Arc::new(MapData { dir, surface, projection, layers: OnceLock::new(), satellite: OnceLock::new(), vector_colours: Default::default(), runway_pass: OnceLock::new(), scenery: OnceLock::new(), grass });
     state.maps.lock().unwrap().insert(name.to_string(), md.clone());
     Ok(md)
 }
@@ -142,6 +147,7 @@ struct MapInfo {
     /// min x, min z, max x, max z (metres)
     extent: [f64; 4],
     max_zoom: u32,
+    dcs_sat_max_zoom: u32,
     top_mpp: f64,
     styles: Vec<&'static str>,
     projection: Option<Projection>,
@@ -173,8 +179,9 @@ async fn open_map(name: String, state: tauri::State<'_, AppState>) -> Result<Map
         blocks: md.surface.blocks.len(),
         extent: [e.0, e.1, e.2, e.3],
         max_zoom: render::MAX_ZOOM,
+        dcs_sat_max_zoom: render::DCS_SAT_MAX_ZOOM,
         top_mpp: render::TOP_MPP,
-        styles: render::STYLES.iter().copied().filter(|s| !matches!(*s, "satellite" | "dcssat") || md.satellite().available()).collect(),
+        styles: render::STYLES.iter().copied().filter(|s| *s != "satellite" || md.satellite().available()).collect(),
         projection: md.projection.clone(),
     })
 }
@@ -829,10 +836,11 @@ fn tile_response(state: &AppState, path: &str) -> tauri::http::Response<Vec<u8>>
     ) else {
         return bad(400);
     };
-    if z > render::MAX_ZOOM { return bad(400); }
+    let max_zoom = if layer == "satellite" { render::DCS_SAT_MAX_ZOOM } else { render::MAX_ZOOM };
+    if z > max_zoom { return bad(400); }
     let Ok(md) = load(state, name) else { return bad(404) };
     let t = std::time::Instant::now();
-    let (pm, triangles) = if layer == "satellite" || layer == "dcssat" {
+    let (pm, triangles) = if layer == "satellite" {
         let (x0, z0, x1, z1, m) = render::tile_box(z, x, y);
         let mut pixels = md.satellite().render(x0, z0, x1, z1, m);
         let mut triangles = 0;
@@ -845,16 +853,42 @@ fn tile_response(state: &AppState, path: &str) -> tauri::http::Response<Vec<u8>>
         }
         let mut pm = tiny_skia::Pixmap::new(256, 256).unwrap();
         pm.data_mut().copy_from_slice(&pixels);
-        if layer == "satellite" && m <= scenery::MAX_MPP {
+        let mut draw_materials = |pm: &mut tiny_skia::Pixmap| {
+            if m <= scenery::MAX_MPP {
+                if let Some(pass) = md.runway_pass.get_or_init(|| runway_pass::RunwayPass::open(&md.dir).ok()) {
+                    let count = pass.draw(runway_pass::View { side: 256, mpp: m, north: x1, west: z0 }, pm.data_mut());
+                    triangles += count;
+                    return count > 0;
+                }
+            }
+            false
+        };
+        if m <= scenery::OVERVIEW_MAX_MPP {
             if let Some(sc) = md.scenery() {
                 let pave = render::pavement_path(&md.surface, &md.grass, z, x, y);
                 let forest = render::forest_path(&md.surface, z, x, y);
-                sc.draw(&mut pm, pave.as_ref(), forest.as_ref(), x0, z0, x1, z1, m);
+                sc.draw(&mut pm, pave.as_ref(), forest.as_ref(), x0, z0, x1, z1, m, draw_materials);
+            } else {
+                draw_materials(&mut pm);
             }
         }
         (pm, triangles)
     } else if render::STYLES.contains(&layer) {
-        let (pm, st) = render::render_tile(&md.surface, &md.grass, layer, z, x, y);
+        let (mut pm, st) = if layer == "vectorsat" {
+            md.vector_colours.tile(&md.surface, &md.grass, md.satellite(), z, x, y)
+        } else {
+            render::render_tile(&md.surface, &md.grass, layer, z, x, y)
+        };
+        if layer == "vectorsat" {
+            let (x0, z0, x1, z1, m) = render::tile_box(z, x, y);
+            if m <= scenery::OVERVIEW_MAX_MPP {
+                if let Some(sc) = md.scenery() {
+                    let pave = render::pavement_path(&md.surface, &md.grass, z, x, y);
+                    let forest = render::forest_path(&md.surface, z, x, y);
+                    sc.draw(&mut pm, pave.as_ref(), forest.as_ref(), x0, z0, x1, z1, m, |_| false);
+                }
+            }
+        }
         (pm, st.triangles)
     } else if render::OVERLAYS.contains(&layer) {
         let Some(l) = md.layers().get(layer) else { return bad(404) };
