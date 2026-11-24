@@ -11,6 +11,12 @@
 - **PAR:** Start with automatically generated apron labels or existing custom labels. Add names, edit them in the list with a double-click or **F2**, or delete the selected name with **Delete**. **Enter** accepts a rename and **Esc** cancels it. A label can have a different position or be hidden on each sheet; renaming or deleting it applies to all sheets. Parking stand numbers and grouping are not edited.
 - Changes save automatically and appear in previews and PNG, SVG, and PDF exports. **Reset** restores automatic PAR labeling after confirmation without changing GND preferences. Deleting the last custom label instead leaves PAR deliberately unlabeled.
 - GND preferences and PAR customizations are stored separately per airfield under `customizations/` in the viewer data folder. They survive cache rebuilds and move with the data folder. Existing PAR customizations without sheet-specific positions still work.
+- **GND layout:** Hiding the coordinate table recenters the airfield and enlarges it where the map frame allows. Holding-point markers can remain visible.
+- **PAR layout:** With manual apron labels, the map uses the space freed by the automatic stand table. Stand numbers and radio information remain visible; overview sheets with insets keep their layout to preserve label placement. Both layouts apply to previews and exports.
+
+### Builds
+
+- `npm run build` assigns an increasing release version from the UTC date and a local build counter. On Linux, `npm run build -- --bundles deb` produces a Debian package that can upgrade earlier builds.
 
 ### Terrain rendering
 

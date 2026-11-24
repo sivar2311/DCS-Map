@@ -45,7 +45,10 @@ DCS-Mission und keine zusätzlichen Programme und ändert nichts an DCS. DCS mus
   Mit **‹ / ›** blätterst du in der linken Flugplatzauswahl durch alle angehakten Plätze. Ziehen verschiebt das
   Blatt; ein Klick auf die Zoom-Prozentzahl passt es wieder ein.
   Auf GND ist die Koordinatentabelle nur mit eingeblendeten Holding-Point-Markierungen sichtbar.
+  Ohne Tabelle wird der Flugplatz neu zentriert und vergrößert, soweit der Kartenrahmen es zulässt.
   Auf PAR lassen sich Vorfeldnamen hinzufügen, umbenennen, löschen oder pro Blatt verschieben oder ausblenden.
+  Bei manueller PAR-Beschriftung entfällt die automatische Parkpositionstabelle; die Karte nutzt den freien Platz.
+  Übersichtsblätter mit Detailausschnitten behalten ihr Layout, damit vorhandene Beschriftungen nicht verrutschen.
   Änderungen werden automatisch gespeichert und in Vorschau und Export verwendet. **Reset** stellt die automatische PAR-Beschriftung wieder her.
 - **Export** eines oder vieler Flugplätze auf einmal als PNG, SVG oder PDF. Ein PDF einer ganzen Map beginnt mit
   einer Übersichtsseite, auf der jeder Flugplatz zu seinen Karten verlinkt.
@@ -97,6 +100,9 @@ npm run dev
 ```
 
 `npm run build` erstellt die Release-Binärdatei `src-tauri/target/release/dcs-map-viewer`.
+`npm run build -- --bundles deb` erstellt zusätzlich ein Debian-Paket.
+Jeder Release-Build über npm bekommt eine neue Version (`JJJJ.MMDD.Build`, mit UTC-Datum und lokalem Zähler),
+damit sich ein älteres Paket aktualisieren lässt. Den Ordner `.build-version/` zwischen Builds beibehalten.
 
 ## Unter Windows aus dem Quellcode bauen
 
@@ -106,5 +112,7 @@ Benötigt Rust und Node.js:
 npm install
 npm run dev
 ```
+
+`npm run build` erstellt einen versionierten Windows-Release.
 
 Hinweise für Entwickler stehen in `AGENTS.md` (englisch), offene Punkte in `TODO.md`.

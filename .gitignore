@@ -4,5 +4,6 @@ src-tauri/target/
 src-tauri/gen/
 crates/*/target/
 dist/
+.build-version/
 scratch/
 *.pkl

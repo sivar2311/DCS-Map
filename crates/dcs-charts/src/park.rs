@@ -138,11 +138,12 @@ impl Chart {
             }
             self.base_map_pts(0, 0, false, Some(&pts), Some(MAX_ZOOM_S))
         } else {
+            let (bw, bh) = if self.map_bottom == MY1 { (bw, bh) } else { (0, 0) };
             let r = self.base_map_pts(bw, bh, false, None, None);
             self.base = r.0.clone();
             r
         };
-        if !focus {
+        if !focus && self.map_bottom == MY1 {
             let (bx, by) = self.box_corner;
             pl.add([[(bx - 4) as f64, (by - 4) as f64, (bx + bw + 4) as f64, (by + bh + 4) as f64]], true);
         }
@@ -150,7 +151,7 @@ impl Chart {
         let mut s_: Vec<St> = vec![];
         for n in &stands {
             let (x, y) = self.plv(n);
-            let (lx, hx, ly, hy) = ((MX0 - 10) as f64, (MX1 + 10) as f64, (MY0 - 10) as f64, (MY1 + 10) as f64);
+            let (lx, hx, ly, hy) = ((MX0 - 10) as f64, (MX1 + 10) as f64, (MY0 - 10) as f64, (self.map_bottom + 10) as f64);
             if !(lx < x && x < hx && ly < y && y < hy) {
                 continue;
             }
@@ -205,7 +206,7 @@ impl Chart {
         }
         for (_, _, _, _, la, lo) in self.navaids() {
             let (x, y) = self.pl((la, lo));
-            let (lx, hx, ly, hy) = ((MX0 + 10) as f64, (MX1 - 10) as f64, (MY0 + 10) as f64, (MY1 - 10) as f64);
+            let (lx, hx, ly, hy) = ((MX0 + 10) as f64, (MX1 - 10) as f64, (MY0 + 10) as f64, (self.map_bottom - 10) as f64);
             if lx < x && x < hx && ly < y && y < hy {
                 pl.add([[x - 7.0, y - 6.0, x + 7.0, y + 6.0]], true);
                 g.push(format!(
@@ -277,7 +278,7 @@ impl Chart {
                 }
                 continue;
             }
-            if !((MX0 as f64) < want.0 && want.0 < MX1 as f64 && (MY0 as f64) < want.1 && want.1 < MY1 as f64) {
+            if !((MX0 as f64) < want.0 && want.0 < MX1 as f64 && (MY0 as f64) < want.1 && want.1 < self.map_bottom as f64) {
                 continue;
             }
             if let (Some(p), false) = (det, focus) {
@@ -386,7 +387,7 @@ impl Chart {
     fn par_tables(&self) -> Vec<String> {
         let i = N::I;
         let mut t: Vec<String> = vec![];
-        let y0 = 780i64;
+        let y0 = self.map_bottom + 8;
         let y0f = y0 as f64;
         t.push(rect_box(i(30), i(y0), i(708), i(50)));
         for x in [330, 440, 530] {
@@ -408,6 +409,9 @@ impl Chart {
             );
         }
         t.extend(self.scale_bar(545, y0));
+        if self.map_bottom != MY1 {
+            return t;
+        }
         let table_start = t.len();
         let stands = self.stands();
         let focus = !self.focus.is_empty();
@@ -511,12 +515,58 @@ impl Chart {
             let (c, d) = self.inv(100.0, 0.0);
             let (e, f) = self.inv(0.0, 100.0);
             g.push(format!("<!--PAR-GRID:{a},{b},{c},{d},{e},{f}--><!--PAR-LABELS-->"));
+            if self.map_bottom != MY1 {
+                g.push(format!("<!--PAR-BOTTOM:{}-->", self.map_bottom));
+            }
             let layout = [&self.d["nodes"], &self.d["network"], &self.d["runway_geometry"]];
             let stamp = crc32(&serde_json::to_vec(&layout).unwrap_or_default());
             g.push(format!("<!--PAR-LAYOUT:{stamp:08x}-->"));
         }
         let tb = self.par_tables();
         self.page_frame("AIRCRAFT PARKING POSITIONS", &g, &tb, false)
+    }
+
+    pub(crate) fn par_page_without_table(&mut self) -> Option<String> {
+        // Inset headings are anchored in the overview projection. Preserve that
+        // projection so existing manual labels still align with their insets.
+        if !self.insets.is_empty() {
+            return None;
+        }
+        self.map_bottom = 932; // The info row ends at 990, before the footer.
+        let svg = self.par_page();
+        self.map_bottom = MY1;
+        Some(svg)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn par_without_table_uses_taller_frame_and_keeps_stand_numbers() {
+        let a = (45.0, 12.0);
+        let b = (45.02, 12.001);
+        let d = json!({
+            "center": {"lat": 45.01, "lon": 12.0},
+            "network": [{"ll": [a, b]}],
+            "nodes": [{"lat": a.0, "lon": a.1, "type": "stand", "name": "42"}]
+        });
+        let mut chart = Chart::new_par("Test", d, &json!({}), None, false, 2);
+        chart.deferred = true;
+        let regular = chart.par_page();
+        let scale = chart.s;
+        let expanded = chart.par_page_without_table().unwrap();
+        assert!(regular.contains(">HELICOPTER</text>"));
+        assert!(!expanded.contains(">HELICOPTER</text>"));
+        assert!(expanded.contains("<!--PAR-BOTTOM:932-->"));
+        assert!(expanded.contains(">Tower VHF</text>"));
+        assert!(expanded.contains(">42</text>"));
+        assert!(chart.s > scale);
+        let mid = (chart.pl(a).1 + chart.pl(b).1) / 2.0;
+        assert!((mid - (MY0 + 932) as f64 / 2.0).abs() < 0.01);
+        assert_eq!(chart.par_page(), regular);
     }
 }
 

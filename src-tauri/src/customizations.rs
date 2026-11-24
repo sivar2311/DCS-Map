@@ -277,7 +277,8 @@ fn without_section(mut svg: &str, start: &str, end: &str) -> String {
 }
 
 pub fn apply(svg: &str, terrain: &Path, sheet: &str, doc: &Customization) -> Option<String> {
-    use dcs_charts::svg::{self, MX0, MX1, MY0, MY1};
+    use dcs_charts::svg::{self, MX0, MX1, MY0};
+    let bottom = par_bottom(svg);
     let grid = Grid::read(svg)?;
     let page = par_page(sheet)?;
     let mut labels = String::new();
@@ -287,7 +288,7 @@ pub fn apply(svg: &str, terrain: &Path, sheet: &str, doc: &Customization) -> Opt
             let Some(pos) = l.on_page(page) else { continue };
             let (lat, lon) = proj.to_ll(pos.x, pos.z);
             let (x, y) = grid.xy(lat, lon);
-            if x > MX0 as f64 && x < MX1 as f64 && y > MY0 as f64 && y < MY1 as f64 {
+            if x > MX0 as f64 && x < MX1 as f64 && y > MY0 as f64 && y < bottom as f64 {
                 labels.push_str(&svg::tc(x, y, &l.text, 9.5, "bold", "#000", None));
             }
         }
@@ -295,7 +296,7 @@ pub fn apply(svg: &str, terrain: &Path, sheet: &str, doc: &Customization) -> Opt
     if !labels.is_empty() {
         labels = format!(
             "<clipPath id=\"par-manual-clip\"><rect x=\"{MX0}\" y=\"{MY0}\" width=\"{}\" height=\"{}\"/></clipPath><g clip-path=\"url(#par-manual-clip)\">{labels}</g>",
-            MX1 - MX0, MY1 - MY0
+            MX1 - MX0, bottom - MY0
         );
     }
     Some(without_auto(svg).replace("<!--PAR-LABELS-->", &labels))
@@ -322,11 +323,26 @@ fn cached_par(cache: &Path, sheet: &str) -> Result<(String, Grid), String> {
     Ok((svg, grid))
 }
 
-fn editor_sheet(name: &str, airfield: &str, sheet: &str) -> Result<(String, Grid), String> {
+fn par_bottom(svg: &str) -> i64 {
+    svg.split_once("<!--PAR-BOTTOM:")
+        .and_then(|(_, tail)| tail.split_once("-->"))
+        .and_then(|(value, _)| value.parse().ok())
+        .unwrap_or(dcs_charts::svg::MY1)
+}
+
+fn editor_sheet(name: &str, airfield: &str, sheet: &str, expanded: bool) -> Result<(String, Grid), String> {
     if !editor_pages(name, airfield)?.iter().any(|s| s == sheet) {
         return Err(INVALID.into());
     }
-    cached_par(&crate::home::cache_dir(name), sheet)
+    let cache = crate::home::cache_dir(name);
+    if expanded {
+        if let Some(svg) = dcs_charts::output::read_par_without_table(&cache, sheet) {
+            if let Some(grid) = Grid::read(&svg) {
+                return Ok((svg, grid));
+            }
+        }
+    }
+    cached_par(&cache, sheet)
 }
 
 fn seed_points(svg: &str) -> impl Iterator<Item = (String, f64, f64)> + '_ {
@@ -371,10 +387,11 @@ pub fn par_editor_auto_labels(name: String, airfield: String) -> Result<Vec<Labe
 }
 
 #[tauri::command]
-pub fn par_editor_preview(name: String, airfield: String, sheet: String, doc: Customization, draft: bool) -> Result<(String, Vec<Option<(f64, f64)>>, Option<String>), String> {
+pub fn par_editor_preview(name: String, airfield: String, sheet: String, doc: Customization, draft: bool) -> Result<(String, Vec<Option<(f64, f64)>>, Option<String>, i64), String> {
     doc.validate_inner(&name, &airfield, draft)?;
     let page = par_page(&sheet).ok_or(INVALID)?;
-    let (svg, grid) = editor_sheet(&name, &airfield, &sheet)?;
+    let (svg, grid) = editor_sheet(&name, &airfield, &sheet, doc.manual)?;
+    let bottom = par_bottom(&svg);
     let proj = projection(&crate::home::terrains_dir().join(&name)).ok_or(IO)?;
     let points = doc.labels.iter().map(|l| {
         let p = l.on_page(page)?;
@@ -382,16 +399,19 @@ pub fn par_editor_preview(name: String, airfield: String, sheet: String, doc: Cu
         Some(grid.xy(lat, lon))
     }).collect();
     let layout = svg.split_once("<!--PAR-LAYOUT:").and_then(|(_, tail)| tail.split_once("-->")).map(|(s, _)| s.to_owned());
-    Ok((if doc.manual { without_auto(&svg) } else { svg }, points, layout))
+    Ok((if doc.manual { without_auto(&svg) } else { svg }, points, layout, bottom))
 }
 
 #[tauri::command]
-pub fn par_editor_position(name: String, airfield: String, sheet: String, x: f64, y: f64) -> Result<(f64, f64), String> {
+pub fn par_editor_position(name: String, airfield: String, sheet: String, x: f64, y: f64, map_bottom: i64) -> Result<(f64, f64), String> {
     use dcs_charts::svg::{MX0, MX1, MY0, MY1};
-    if !(MX0 as f64..MX1 as f64).contains(&x) || !(MY0 as f64..MY1 as f64).contains(&y) {
+    let (svg, grid) = editor_sheet(&name, &airfield, &sheet, map_bottom != MY1)?;
+    if map_bottom != par_bottom(&svg)
+        || !(MX0 as f64..MX1 as f64).contains(&x)
+        || !(MY0 as f64..map_bottom as f64).contains(&y)
+    {
         return Err(INVALID.into());
     }
-    let (_, grid) = editor_sheet(&name, &airfield, &sheet)?;
     let proj = projection(&crate::home::terrains_dir().join(&name)).ok_or(IO)?;
     let (lat, lon) = grid.ll(x, y);
     Ok(proj.from_ll(lat, lon))

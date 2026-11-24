@@ -101,6 +101,8 @@ pub struct Chart {
     pub holds_sheet: bool,
     /// map viewer: no variation drawn in; course numbers and the north arrow are placeholders (CRS_TOKEN, NA_TOKEN)
     pub deferred: bool,
+    gnd_without_table: bool,
+    pub(crate) map_bottom: i64,
     pub(crate) mlon: f64,
     pub(crate) cg: f64,
     pub(crate) sg: f64,
@@ -150,6 +152,8 @@ impl Chart {
             magyear: 0.0,
             holds_sheet: false,
             deferred: false,
+            gnd_without_table: false,
+            map_bottom: MY1,
             mlon,
             cg,
             sg,
@@ -251,8 +255,18 @@ impl Chart {
                 }
             }
         }
-        let step = (p.len() / 4000).max(1);
+        let expanded = self.map_bottom != MY1;
+        let unboxed = (self.gnd_without_table || expanded) && bw == 0 && bh == 0;
+        let step = if unboxed { 1 } else { (p.len() / 4000).max(1) };
         let mut p: Vec<Pt> = p.into_iter().step_by(step).collect();
+        if expanded {
+            p.extend(av(&self.d, "nodes").iter()
+                .filter(|n| sv(n, "type").starts_with("stand"))
+                .filter_map(|n| Some(self.m((fv(n, "lat")?, fv(n, "lon")?)))));
+        } else if unboxed {
+            p.extend(av(&self.d, "holds").iter()
+                .filter_map(|h| Some(self.m((fv(h, "lat")?, fv(h, "lon")?)))));
+        }
         for r in av(&self.d, "runway_geometry") {
             for k in ["end_a_ll", "end_b_ll"] {
                 if truthy(r.get(k)) {
@@ -269,7 +283,19 @@ impl Chart {
         let x1 = p.iter().map(|q| q.0).fold(f64::NEG_INFINITY, f64::max);
         let y0 = p.iter().map(|q| q.1).fold(f64::INFINITY, f64::min);
         let y1 = p.iter().map(|q| q.1).fold(f64::NEG_INFINITY, f64::max);
-        let s0 = ((MX1 - MX0 - 70) as f64 / (x1 - x0)).min((MY1 - MY0 - 70) as f64 / (y1 - y0));
+        let s0 = ((MX1 - MX0 - 70) as f64 / (x1 - x0)).min((self.map_bottom - MY0 - 70) as f64 / (y1 - y0));
+        if unboxed {
+            self.s = s0;
+            self.cx = (x0 + x1) / 2.0;
+            self.cy = (y0 + y1) / 2.0;
+            if expanded {
+                self.cy += (self.map_bottom - MY1) as f64 / (2.0 * self.s);
+            }
+            self.scale_den = round0((1000.0 / 0.2646) / self.s / 500.0) * 500;
+            self.fit_ok = true;
+            self.fit_f = 1.0;
+            return;
+        }
         let mut align: Vec<(f64, f64)> = (0..11).flat_map(|ax| (0..11).map(move |ay| (ax as f64 / 10.0, ay as f64 / 10.0))).collect();
         align.sort_by(|a, b| {
             let ka = ((a.0 - 0.5).abs() + (a.1 - 0.5).abs(), (a.0 - 0.5).abs());
@@ -474,10 +500,10 @@ impl Chart {
             res
         };
         let xs: Vec<f64> = (0..(MX1 - MX0) * 2).map(|i| MX0 as f64 + i as f64 * 0.5).collect();
-        let ys: Vec<f64> = (0..(MY1 - MY0) * 2).map(|i| MY0 as f64 + i as f64 * 0.5).collect();
+        let ys: Vec<f64> = (0..(self.map_bottom - MY0) * 2).map(|i| MY0 as f64 + i as f64 * 0.5).collect();
         let lab = |v: f64, w: usize| format!("{:0w$}°{:05.2}", v.abs().trunc() as i64, (v.abs() - v.abs().trunc()) * 60.0);
         let hitd = |b: &Bx| self.desig.iter().any(|d| hit_list(b, &[d.4]) > 0);
-        for (ye, dy) in [(MY0, 1i64), (MY1, -1)] {
+        for (ye, dy) in [(MY0, 1i64), (self.map_bottom, -1)] {
             let pts: Vec<Pt> = xs.iter().map(|&x| (x, ye as f64)).collect();
             for (x, _, v) in scan(&pts, 1, stlon) {
                 let y = ye;
@@ -508,7 +534,7 @@ impl Chart {
 
     pub(crate) fn north_arrow_spot(&self, pl: &Placer) -> (i64, i64) {
         let cell = 10i64;
-        let (nx, ny) = (((MX1 - MX0) / cell + 1) as usize, ((MY1 - MY0) / cell + 1) as usize);
+        let (nx, ny) = (((MX1 - MX0) / cell + 1) as usize, ((self.map_bottom - MY0) / cell + 1) as usize);
         let mut occ = vec![vec![false; ny]; nx];
         let tr = |v: f64| v.trunc() as i64;
         for &(x, y) in &self.content_pts {
@@ -554,7 +580,7 @@ impl Chart {
         let mut x = MX0 + 60;
         while x < MX1 - 70 {
             let mut y = MY0 + 100;
-            while y < MY1 - 35 {
+            while y < self.map_bottom - 35 {
                 let mut cl = i64::MAX;
                 for i in (x - 30 - MX0) / cell..=(x + 50 - MX0) / cell {
                     for j in (y - 75 - MY0) / cell..=(y + 5 - MY0) / cell {
@@ -563,7 +589,7 @@ impl Chart {
                         }
                     }
                 }
-                let key = (cl.min(8), -((x - MX1).abs() as f64) - (y - MY1).abs() as f64 * 0.5);
+                let key = (cl.min(8), -((x - MX1).abs() as f64) - (y - self.map_bottom).abs() as f64 * 0.5);
                 if best.map_or(true, |b| key.0 > b.0 .0 || (key.0 == b.0 .0 && key.1 > b.0 .1)) {
                     best = Some((key, (x, y)));
                 }
@@ -609,11 +635,14 @@ impl Chart {
         let x1 = pts.iter().map(|q| q.0).fold(f64::NEG_INFINITY, f64::max);
         let y0 = pts.iter().map(|q| q.1).fold(f64::INFINITY, f64::min);
         let y1 = pts.iter().map(|q| q.1).fold(f64::NEG_INFINITY, f64::max);
-        let mut s_ = ((MX1 - MX0 - 120) as f64 / (x1 - x0).max(1.0)).min((MY1 - MY0 - 120) as f64 / (y1 - y0).max(1.0));
+        let mut s_ = ((MX1 - MX0 - 120) as f64 / (x1 - x0).max(1.0)).min((self.map_bottom - MY0 - 120) as f64 / (y1 - y0).max(1.0));
         if let Some(m) = max_s {
             s_ = s_.min(m);
         }
         (self.s, self.cx, self.cy, self.box_corner) = (s_, (x0 + x1) / 2.0, (y0 + y1) / 2.0, (MX0 + 10, MY0 + 10));
+        if self.map_bottom != MY1 {
+            self.cy += (self.map_bottom - MY1) as f64 / (2.0 * s_);
+        }
         self.scale_den = round0(1.0 / (self.s / (1000.0 / 0.2646)) / 500.0) * 500;
     }
 
@@ -647,7 +676,7 @@ impl Chart {
         pl.add(fboxes, true);
         pl.add(self.desig.iter().map(|d| d.4).collect::<Vec<_>>(), true);
         g.push("<defs><marker id=\"ah\" markerWidth=\"8\" markerHeight=\"6\" refX=\"7\" refY=\"3\" orient=\"auto\"><polygon points=\"0,0 8,3 0,6\" fill=\"#000\"/></marker></defs>".into());
-        g.push(format!("<rect x=\"{MX0}\" y=\"{MY0}\" width=\"{}\" height=\"{}\" fill=\"#fff\"/>", MX1 - MX0, MY1 - MY0));
+        g.push(format!("<rect x=\"{MX0}\" y=\"{MY0}\" width=\"{}\" height=\"{}\" fill=\"#fff\"/>", MX1 - MX0, self.map_bottom - MY0));
         self.content_pts.clear();
         let grass = self.grass_field();
         let pave = if grass { "#dbe9c9" } else { "#bdbdbd" };
@@ -827,12 +856,12 @@ impl Chart {
             t_(30.0, 42.0, title, N::I(13)),
             ta(384.0, 16.0, &self.header(), 7, "normal", "middle"),
             ta(738.0, 42.0, name, 13, "normal", "end"),
-            format!("<clipPath id=\"mc\"><rect x=\"{MX0}\" y=\"{MY0}\" width=\"{}\" height=\"{}\"/></clipPath>", MX1 - MX0, MY1 - MY0),
+            format!("<clipPath id=\"mc\"><rect x=\"{MX0}\" y=\"{MY0}\" width=\"{}\" height=\"{}\"/></clipPath>", MX1 - MX0, self.map_bottom - MY0),
             "<g clip-path=\"url(#mc)\">".into(),
         ];
         o.extend(layers.iter().cloned());
         o.push("</g>".into());
-        o.push(format!("<rect x=\"{MX0}\" y=\"{MY0}\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.2\"/>", MX1 - MX0, MY1 - MY0));
+        o.push(format!("<rect x=\"{MX0}\" y=\"{MY0}\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.2\"/>", MX1 - MX0, self.map_bottom - MY0));
         o.extend(tables.iter().cloned());
         o.push(ta(30.0, 1010.0, title, 19, "bold", "start"));
         o.push(ta(738.0, 1010.0, name, if name.chars().count() < 34 { 19 } else { 15 }, "bold", "end"));
@@ -939,14 +968,20 @@ impl Chart {
 
     pub fn gnd(&mut self) -> (Vec<String>, Vec<Rw>) {
         let HoldsLayout { holds, nrow, cols, bw, bh } = self.holds_layout();
-        let (mut g, mut pl, rws) = self.base_map(bw, bh, true);
+        let (mut g, mut pl, rws) = if self.gnd_without_table {
+            self.base_map(0, 0, true)
+        } else {
+            self.base_map(bw, bh, true)
+        };
         let fg = std::mem::take(&mut self.frame_items);
         let rd = 16i64;
         let rwpx = (self.rwy_width() as f64 * self.s).max(6.0);
         let s = self.s;
 
         let (bx, by) = self.box_corner;
-        pl.add([[(bx - 4) as f64, (by - 4) as f64, (bx + bw + 4) as f64, (by + bh + 4) as f64]], true);
+        if !self.gnd_without_table {
+            pl.add([[(bx - 4) as f64, (by - 4) as f64, (bx + bw + 4) as f64, (by + bh + 4) as f64]], true);
+        }
         let na = self.north_arrow_spot(&pl);
         pl.add([[(na.0 - 30) as f64, (na.1 - 75) as f64, (na.0 + 50) as f64, (na.1 + 5) as f64]], true);
 
@@ -1850,7 +1885,9 @@ impl Chart {
             g.push(t_((bx + 10) as f64, yn, "No taxiway signs in DCS at this airfield:", N::F(8.5)));
             g.push(t_((bx + 10) as f64, yn + 13.0, "no TWY letters and hold positions.", N::F(8.5)));
         }
-        if self.deferred && nrow > 0 {
+        if self.gnd_without_table {
+            g.truncate(coordinates);
+        } else if self.deferred && nrow > 0 {
             g.insert(coordinates, "<!--GND-TABLE-->".into());
             g.push("<!--/GND-TABLE-->".into());
         }
@@ -1953,6 +1990,17 @@ impl Chart {
         t
     }
 
+    /// Viewer version of GND P1 without the optional holding-point table.
+    pub(crate) fn gnd_page_without_table(&mut self) -> Option<String> {
+        if av(&self.d, "holds").is_empty() {
+            return None;
+        }
+        self.gnd_without_table = true;
+        let svg = self.gnd_page();
+        self.gnd_without_table = false;
+        Some(svg)
+    }
+
     /// the GND sheet
     pub fn gnd_page(&mut self) -> String {
         let (g, rws) = self.gnd();
@@ -1986,6 +2034,45 @@ impl Chart {
         let yn = (MY0 + 46) as f64 + per as f64 * dy.f() + 8.0;
         g.push(t_((MX0 + 14) as f64, yn, "Hold positions from DCS holding signs; positions P1, P2 ... as on P1.", N::F(8.5)));
         self.page_frame("HOLD POSITIONS", &g, &[], true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn gnd_without_table_recenters_airfield_and_keeps_optional_points() {
+        let a = (33.80, 35.48);
+        let b = (33.83, 35.49);
+        let holds: Vec<_> = (0..18).map(|i| json!({
+            "lat": a.0 + (b.0 - a.0) * i as f64 / 17.0,
+            "lon": a.1 + (b.1 - a.1) * i as f64 / 17.0,
+            "taxiway": "A",
+            "runway": "03",
+        })).collect();
+        let d = json!({
+            "center": {"lat": 33.815, "lon": 35.485},
+            "network": [{"ll": [a, b]}],
+            "holds": holds,
+        });
+        let mut chart = Chart::new("Test", d, &json!({}), None, false, Some(1));
+        chart.deferred = true;
+        let regular = chart.gnd_page();
+        let scale = chart.s;
+        let expanded = chart.gnd_page_without_table().unwrap();
+
+        assert!(regular.contains("<!--GND-TABLE-->"));
+        assert!(!expanded.contains("Coordinates:"));
+        assert_eq!(expanded.matches("r=\"3\" fill=\"none\" stroke=\"#d00\"").count(), 18);
+        assert!(expanded.contains("<!--GND-POINT-->"));
+        assert!(expanded.contains("Tower VHF"));
+        let (a, b) = (chart.pl(a), chart.pl(b));
+        assert!(((a.0 + b.0) / 2.0 - CX).abs() < 0.01);
+        assert!(((a.1 + b.1) / 2.0 - CY).abs() < 0.01);
+        assert!(chart.s >= scale);
+        assert_eq!(chart.gnd_page(), regular);
     }
 }
 

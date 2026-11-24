@@ -67,18 +67,30 @@ fn variation(name: &str, terrain: &Path, fps: &Map<String, Value>, sheet: &str, 
 /// a cached sheet with the variation of the year set in
 pub fn sheet_svg(name: &str, terrain: &Path, sheet: &str, year: i32) -> Option<String> {
     let cache = home::cache_dir(name);
-    let svg = output::read_sheet_svg(&cache, sheet)?;
     let fps = output::read_fps(&cache);
     let v = variation(name, terrain, &fps, sheet, year);
-    let svg = output::apply_var(&svg, v, year);
     if let Some(opts) = gnd_options(name, sheet, &fps) {
         if sheet.ends_with("_GND_P2") && !opts.table_visible() { return None; }
-        return Some(crate::customizations::apply_gnd(&svg, opts));
+        let svg = gnd_svg(&cache, sheet, opts)?;
+        return Some(crate::customizations::apply_gnd(&output::apply_var(&svg, v, year), opts));
     }
+    let svg = output::apply_var(&output::read_sheet_svg(&cache, sheet)?, v, year);
     Some(match par_customization(name, sheet, &fps) {
-        Some(doc) => crate::customizations::apply(&svg, terrain, sheet, &doc).unwrap_or(svg),
+        Some(doc) => {
+            let alternate = output::read_par_without_table(&cache, sheet);
+            crate::customizations::apply(alternate.as_deref().unwrap_or(&svg), terrain, sheet, &doc).unwrap_or(svg)
+        }
         None => svg,
     })
+}
+
+fn gnd_svg(cache: &Path, sheet: &str, opts: crate::customizations::GndOptions) -> Option<String> {
+    if !opts.table_visible() && sheet.ends_with("_GND_P1") {
+        if let Some(svg) = output::read_gnd_without_table(cache, sheet) {
+            return Some(svg);
+        }
+    }
+    output::read_sheet_svg(cache, sheet)
 }
 
 fn sheet_airfield<'a>(sheet: &str, fps: &'a Map<String, Value>) -> Option<&'a str> {
@@ -117,7 +129,7 @@ pub fn thumb_file(name: &str, sheet: &str) -> Option<Vec<u8>> {
         if let Some(opts) = gnd_options(name, sheet, &output::read_fps(&cache)) {
             if !opts.table_visible() {
                 if sheet.ends_with("_GND_P2") { return None; }
-                let svg = output::read_sheet_svg(&cache, sheet)?;
+                let svg = gnd_svg(&cache, sheet, opts)?;
                 let svg = crate::customizations::apply_gnd(&output::apply_var(&svg, None, 0), opts);
                 return output::thumb(&svg, output::shared_options(), output::THUMB_W).ok();
             }
@@ -125,7 +137,7 @@ pub fn thumb_file(name: &str, sheet: &str) -> Option<Vec<u8>> {
     }
     if sheet.rsplit_once('_').is_some_and(|(s, _)| s.ends_with("_PAR")) {
         if let Some(doc) = par_customization(name, sheet, &output::read_fps(&cache)) {
-            let svg = output::read_sheet_svg(&cache, sheet)?;
+            let svg = output::read_par_without_table(&cache, sheet).or_else(|| output::read_sheet_svg(&cache, sheet))?;
             if let Some(svg) = crate::customizations::apply(&svg, &home::terrains_dir().join(name), sheet, &doc) {
                 return output::thumb(&svg, output::shared_options(), output::THUMB_W).ok();
             }

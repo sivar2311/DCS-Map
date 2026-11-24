@@ -6,7 +6,7 @@
     "vendor": "node scripts/vendor.js",
     "postinstall": "node scripts/vendor.js",
     "dev": "tauri dev",
-    "build": "tauri build"
+    "build": "node scripts/build.js"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"

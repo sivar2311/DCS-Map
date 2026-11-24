@@ -142,6 +142,14 @@ pub fn read_sheet_svg(cache: &Path, name: &str) -> Option<String> {
     std::fs::read_to_string(d.join(format!("{name}.svg"))).ok()
 }
 
+pub fn read_gnd_without_table(cache: &Path, name: &str) -> Option<String> {
+    read_sheet_svg(&cache.join("gnd-no-table"), name)
+}
+
+pub fn read_par_without_table(cache: &Path, name: &str) -> Option<String> {
+    read_sheet_svg(&cache.join("par-expanded"), name)
+}
+
 /// write <out>/svg/<name>.svgz only (map viewer cache: PNG and PDF are made when saving); new / changed / unchanged
 pub fn write_svg(svg: &str, name: &str, out: &Path) -> Result<&'static str, String> {
     use std::io::Write;
@@ -322,6 +330,19 @@ pub fn render_airfield(job: &Job, af: &str, opt: &resvg::usvg::Options, fps: &mu
                 std::fs::create_dir_all(tf.parent().unwrap()).map_err(|e| e.to_string())?;
                 std::fs::write(&tf, thumb(&apply_var(&svg, None, 0), shared_options(), THUMB_W)?).map_err(|e| e.to_string())?;
             }
+            if k == 0 {
+                if let Some(svg) = c.gnd_page_without_table() {
+                    write_svg(&svg, &name, &job.out.join("gnd-no-table"))?;
+                } else {
+                    remove_variant(job.out, "gnd-no-table", &name)?;
+                }
+            } else if k >= ngnd {
+                if let Some(svg) = c.par_page_without_table() {
+                    write_svg(&svg, &name, &job.out.join("par-expanded"))?;
+                } else {
+                    remove_variant(job.out, "par-expanded", &name)?;
+                }
+            }
         } else {
             render(&svg, &name, job.out, opt)?;
         }
@@ -343,6 +364,10 @@ pub fn render_airfield(job: &Job, af: &str, opt: &resvg::usvg::Options, fps: &mu
                 let ours = prev.iter().any(|p| p == b) || (!job.viewer && base.ends_with(&stem));
                 if ours && !names.iter().any(|n| n == b) {
                     let _ = std::fs::remove_file(e.path());
+                    if job.viewer && sub == "svg" && ext == ".svgz" {
+                        remove_variant(job.out, "gnd-no-table", b)?;
+                        remove_variant(job.out, "par-expanded", b)?;
+                    }
                 }
             }
         }
@@ -350,6 +375,14 @@ pub fn render_airfield(job: &Job, af: &str, opt: &resvg::usvg::Options, fps: &mu
     // reference point: the viewer computes the variation of the airfield from it when showing / saving
     fps.insert(af.to_string(), json!({"fp": fp, "sheets": names, "map": job.map, "ref": [sheets[0].nm.lat0, sheets[0].nm.lon0]}));
     Ok(names)
+}
+
+fn remove_variant(cache: &Path, variant: &str, name: &str) -> Result<(), String> {
+    match std::fs::remove_file(cache.join(variant).join("svg").join(format!("{name}.svgz"))) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// fingerprints of a cache folder

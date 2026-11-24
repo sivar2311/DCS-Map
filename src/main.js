@@ -1008,7 +1008,8 @@ async function openParEditor(name, airfield, nav, onSave) {
   let doc, custom = false, points = [], selected = -1, placing = false, drag = null, busy = false, url, layout;
   let editing = null;
   let writes = Promise.resolve(true), pendingWrites = 0;
-  const inside = ([x, y]) => x > 30 && x < 738 && y > 50 && y < 772;
+  let mapBottom = 772;
+  const inside = ([x, y]) => x > 30 && x < 738 && y > 50 && y < mapBottom;
   const coords = zoom.coords;
   const message = (text) => { q('.par-error').textContent = text; };
   function queueWrite(candidate) {
@@ -1111,12 +1112,14 @@ async function openParEditor(name, airfield, nav, onSave) {
     q('.par-hide').disabled = q('.par-remove').disabled;
     q('.par-reposition').disabled = q('.par-remove').disabled || !!pageLabel()?.hidden;
   }
-  function setPreview([svg, xy, stamp]) {
+  function setPreview([svg, xy, stamp, bottom]) {
     if (url) URL.revokeObjectURL(url);
     url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
     image.setAttribute('href', url);
     points = xy;
     layout = stamp;
+    mapBottom = bottom;
+    q('#par-editor-clip rect').setAttribute('height', bottom - 50);
   }
   async function preview(candidate = doc) {
     setPreview(await invoke('par_editor_preview', { ...context(), doc: candidate, draft: false }));
@@ -1291,7 +1294,7 @@ async function openParEditor(name, airfield, nav, onSave) {
       if (!inside(p)) return;
       let added = false;
       run(async () => {
-        const [x, z] = await invoke('par_editor_position', { ...context(), x: p[0], y: p[1] });
+        const [x, z] = await invoke('par_editor_position', { ...context(), x: p[0], y: p[1], mapBottom });
         if (placing === 'move') {
           doc = onThisPage({ position: { x, z }, hidden: false });
           points[selected] = p;
@@ -1315,7 +1318,7 @@ async function openParEditor(name, airfield, nav, onSave) {
     if (!moved || !inside(p)) { draw(); return; }
     run(async () => {
       try {
-        const [x, z] = await invoke('par_editor_position', { ...context(), x: p[0], y: p[1] });
+        const [x, z] = await invoke('par_editor_position', { ...context(), x: p[0], y: p[1], mapBottom });
         doc = onThisPage({ position: { x, z }, hidden: false });
         points[selected] = p;
         saveEdit();

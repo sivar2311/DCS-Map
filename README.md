@@ -44,7 +44,10 @@ and no extra tools, and it changes nothing in DCS. DCS does not need to be runni
   from the selection panel the buttons cover all checked airfields. Drag the sheet to pan and click the zoom
   percentage to fit the whole sheet.
   On GND, the coordinate table can be shown only when holding-point markers are visible.
+  With the table hidden, the airfield is recentered and enlarged where the map frame allows.
   On PAR, add, rename or remove apron labels, or move or hide a label on an individual sheet.
+  In manual PAR mode the automatic stand table is hidden and the map uses the freed space.
+  Overview sheets with insets keep their layout so existing labels stay aligned.
   Changes save automatically and apply to previews and exports. **Reset** restores automatic PAR labeling.
 - **Export** one airfield or many at once as PNG, SVG or PDF. A PDF of a whole map starts with an overview page,
   and every airfield on it links to its charts.
@@ -95,6 +98,9 @@ npm run dev
 ```
 
 `npm run build` creates the release executable `src-tauri/target/release/dcs-map-viewer`.
+Use `npm run build -- --bundles deb` to also create a Debian package.
+Each release build through npm gets a new version (`YYYY.MMDD.build`, using the UTC date and a local counter),
+so the package can upgrade an earlier build. Keep `.build-version/` between builds.
 
 ## Building from source on Windows
 
@@ -104,5 +110,7 @@ Needs Rust and Node.js:
 npm install
 npm run dev
 ```
+
+Use `npm run build` for a versioned Windows release.
 
 Developer notes are in `AGENTS.md`, open points in `TODO.md`.

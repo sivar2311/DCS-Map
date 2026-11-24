@@ -128,5 +128,5 @@ Build the crates first (`cargo build --release` in `crates/dcs-core` and `crates
 
 ## Release
 
-`cargo build --release` in `src-tauri`, then copy `target/release/dcs-map-viewer.exe` into `dist/DCS Map Viewer/`
+`npm run build` in the repository root (assigns a new release version), then copy `src-tauri/target/release/dcs-map-viewer.exe` into `dist/DCS Map Viewer/`
 next to `Liesmich.txt` (German user notes). The folder must not contain test data when it is passed on.
