@@ -955,10 +955,10 @@ impl Chart {
         for (i, h) in holds.iter().enumerate() {
             let (x, y) = self.plv(h);
             pl.add([[x - 5.0, y - 5.0, x + 5.0, y + 5.0]], true);
-            g.push(format!(
+            g.push(self.gnd_optional("POINT", format!(
                 "<g stroke=\"#000\" stroke-width=\"1.6\"><line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\"/><line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\"/></g><circle cx=\"{}\" cy=\"{}\" r=\"3\" fill=\"none\" stroke=\"#d00\" stroke-dasharray=\"1.5,1\"/>",
                 pyf(x - 4.0), pyf(y - 4.0), pyf(x + 4.0), pyf(y + 4.0), pyf(x - 4.0), pyf(y + 4.0), pyf(x + 4.0), pyf(y - 4.0), pyf(x), pyf(y)
-            ));
+            )));
             hp.push((format!("P{}", i + 1), x, y, h.clone()));
         }
         // navaid symbols
@@ -1201,7 +1201,7 @@ impl Chart {
                 }
             }
             if let Some(r) = pl.best_hard(&cands) {
-                g.push(tc(r.0, r.1, k_, 6.5, "normal", "#d00", None));
+                g.push(self.gnd_optional("POINT", tc(r.0, r.1, k_, 6.5, "normal", "#d00", None)));
             }
         }
         let holdletters: HashSet<String> = av(&self.d, "holds").iter().map(|h| sv(h, "taxiway").to_string()).collect();
@@ -1821,6 +1821,7 @@ impl Chart {
         }
 
         // coordinates box
+        let coordinates = g.len();
         g.push(format!("<rect x=\"{bx}\" y=\"{by}\" width=\"{bw}\" height=\"{bh}\" fill=\"#fff\" stroke=\"#999\"/>"));
         g.push(ta((bx + 10) as f64, (by + 18) as f64, "Coordinates:", 10, "bold", "start"));
         let mut per = if nrow > 0 { nrow.div_ceil(cols) } else { 0 };
@@ -1849,11 +1850,19 @@ impl Chart {
             g.push(t_((bx + 10) as f64, yn, "No taxiway signs in DCS at this airfield:", N::F(8.5)));
             g.push(t_((bx + 10) as f64, yn + 13.0, "no TWY letters and hold positions.", N::F(8.5)));
         }
+        if self.deferred && nrow > 0 {
+            g.insert(coordinates, "<!--GND-TABLE-->".into());
+            g.push("<!--/GND-TABLE-->".into());
+        }
         g.push(if self.deferred { format!("{NA_TOKEN}{}:{}-->", na.0, na.1) } else { self.north_arrow(na.0, na.1) });
         let tail = g.split_off(2.min(g.len()));
         g.extend(fg);
         g.extend(tail);
         (g, rws)
+    }
+
+    fn gnd_optional(&self, kind: &str, svg: String) -> String {
+        if self.deferred { format!("<!--GND-{kind}-->{svg}<!--/GND-{kind}-->") } else { svg }
     }
 
     pub(crate) fn tables(&self, rws: &[Rw]) -> Vec<String> {

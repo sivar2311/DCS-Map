@@ -1,6 +1,6 @@
 # DCS Map Viewer
 
-**English** · [Deutsch](README.de.md)
+**English** · [Deutsch](README.de.md) · [Changelog](CHANGELOG.md)
 
 A map of every DCS World terrain installed on your computer, with ready-made aerodrome charts for every airfield,
 for your kneeboard or for printing.
@@ -40,11 +40,17 @@ and no extra tools, and it changes nothing in DCS. DCS does not need to be runni
 - Choose the year: the magnetic variation and the magnetic runway courses follow it, as in a DCS mission of
   that date.
 - Filter by airfield type (airports, grass strips, heliports …).
+- Click a chart thumbnail in the airfield info box or left-hand selection panel to edit it. Browse with **‹ / ›**;
+  from the selection panel the buttons cover all checked airfields. Drag the sheet to pan and click the zoom
+  percentage to fit the whole sheet.
+  On GND, the coordinate table can be shown only when holding-point markers are visible.
+  On PAR, add, rename or remove apron labels, or move or hide a label on an individual sheet.
+  Changes save automatically and apply to previews and exports. **Reset** restores automatic PAR labeling.
 - **Export** one airfield or many at once as PNG, SVG or PDF. A PDF of a whole map starts with an overview page,
   and every airfield on it links to its charts.
 
 The charts are drawn in the background the first time you open a map. A progress bar shows how far it has got.
-After that they are there immediately, and only drawn again after a DCS update.
+After that they are available immediately. Editing labels does not require extracting the airfield again.
 
 ## Getting started
 
@@ -53,7 +59,7 @@ After that they are there immediately, and only drawn again after a DCS update.
 3. Pick a map. The first opening takes a while (the airfields are read and the charts drawn); later openings are
    quick.
 
-The viewer keeps its data (settings, extracted airfields, drawn charts) next to the exe, or in
+The viewer keeps its data (settings, chart customizations, extracted airfields, drawn charts) next to the exe, or in
 `%LOCALAPPDATA%\DCS Map Viewer` if that folder is not writable. *Einstellungen* shows where, and lets you move it.
 
 ## Command line

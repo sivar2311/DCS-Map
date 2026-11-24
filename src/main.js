@@ -539,11 +539,14 @@ window.__TAURI__.event.listen('chart-progress', (e) => {
 
 // thumbnails (grouped per airfield when asked), sheet viewer and 'save as' for a list of sheets
 // saveHost: where the 'save as' bar goes (the sheet menu keeps it below its scrolling preview)
-function showSheets(out, sheets, grouped, saveHost = out) {
+function showSheets(out, sheets, grouped, saveHost = out, edit = null) {
   if (saveHost && saveHost !== out) saveHost.innerHTML = '';
   if (!sheets.length) { out.innerHTML = ''; return; }
   const stamp = Date.now(), year = curYear;
-  const thumb = (s, i) => `<img src="${thumbUrl(year, s, stamp)}" title="${esc(s)}" data-i="${i}" loading="lazy">`;
+  const thumb = (s, i) => edit
+    ? `<button type="button" class="chart-thumb" title="${t('sheet.edit')}" data-i="${i}">
+        <img src="${thumbUrl(year, s, stamp)}" alt="" loading="lazy"><span aria-hidden="true">✎</span></button>`
+    : `<img src="${thumbUrl(year, s, stamp)}" title="${esc(s)}" data-i="${i}" loading="lazy">`;
   let body = '';
   if (grouped) {
     let i = 0;
@@ -561,7 +564,16 @@ function showSheets(out, sheets, grouped, saveHost = out) {
   const bar = `<div class="save"><button class="save-btn">${t('save.button')}</button><div class="save-out sub"></div></div>`;
   out.innerHTML = body + (saveHost === out ? bar : '');
   if (saveHost && saveHost !== out) saveHost.innerHTML = bar;
-  out.querySelectorAll('.thumbs img').forEach((img) => { img.onclick = () => openSheets(year, sheets, +img.dataset.i, stamp); });
+  out.querySelectorAll('.thumbs [data-i]').forEach((img) => {
+    const open = () => edit ? edit(sheets[+img.dataset.i]) : openSheets(year, sheets, +img.dataset.i, stamp);
+    img.onclick = open;
+    img.setAttribute('aria-label', sheets[+img.dataset.i]);
+    if (!edit) {
+      img.tabIndex = 0;
+      img.setAttribute('role', 'button');
+      img.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
+    }
+  });
   if (saveHost) saveHost.querySelector('.save-btn').onclick = () => saveCharts(sheets, saveHost);
 }
 
@@ -745,6 +757,586 @@ async function bindYear(root, onChange) {
 }
 
 // ---------------------------------------------------------------- info box: sheets of one airfield for the year
+function chartZoom(paper) {
+  const svg = paper.querySelector('svg');
+  const bar = document.createElement('div');
+  bar.className = 'chart-zoom';
+  bar.innerHTML = `<button type="button" title="${t('sheet.zoom_out')}" aria-label="${t('sheet.zoom_out')}">−</button>
+    <button type="button" title="${t('sheet.fit')}">100%</button>
+    <button type="button" title="${t('sheet.zoom_in')}" aria-label="${t('sheet.zoom_in')}">+</button>`;
+  paper.append(bar);
+  const [minus, level, plus] = bar.children;
+  const W = 768, H = 1024, max = 8;
+  let z = 1, x = 0, y = 0, pan = null;
+  const coords = (e) => {
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+    return [p.x, p.y];
+  };
+  const render = () => {
+    svg.setAttribute('viewBox', `${x} ${y} ${W / z} ${H / z}`);
+    level.textContent = `${Math.round(z * 100)}%`;
+    minus.disabled = z <= 1;
+    plus.disabled = z >= max;
+  };
+  const reset = () => { z = 1; x = y = 0; render(); };
+  const zoom = (target, [px, py] = [x + W / z / 2, y + H / z / 2]) => {
+    const next = Math.min(max, Math.max(1, target));
+    if (next === 1) { reset(); return; }
+    x = px - (px - x) * z / next;
+    y = py - (py - y) * z / next;
+    z = next;
+    render();
+  };
+  const cancel = () => { pan = null; svg.classList.remove('panning'); };
+  minus.onclick = () => zoom(z / 1.25);
+  plus.onclick = () => zoom(z * 1.25);
+  level.onclick = reset;
+  svg.addEventListener('wheel', (e) => {
+    if (pan) return;
+    e.preventDefault();
+    zoom(z * (e.deltaY < 0 ? 1.15 : 1 / 1.15), coords(e));
+  }, { passive: false });
+  reset();
+  return {
+    coords, reset, cancel,
+    down(e) {
+      const inverse = svg.getScreenCTM().inverse();
+      pan = { id: e.pointerId, cx: e.clientX, cy: e.clientY, x, y, inverse, moved: false };
+      svg.setPointerCapture(e.pointerId);
+    },
+    move(e) {
+      if (pan?.id !== e.pointerId) return;
+      const dx = e.clientX - pan.cx, dy = e.clientY - pan.cy;
+      if (!pan.moved && Math.hypot(dx, dy) < 4) return;
+      pan.moved = true;
+      svg.classList.add('panning');
+      x = Math.max(-W / z * .85, Math.min(W - W / z * .15, pan.x - dx * pan.inverse.a));
+      y = Math.max(-H / z * .85, Math.min(H - H / z * .15, pan.y - dy * pan.inverse.d));
+      render();
+    },
+    up(e) {
+      if (pan?.id !== e.pointerId) return false;
+      const click = !pan.moved && Math.hypot(e.clientX - pan.cx, e.clientY - pan.cy) < 4;
+      cancel();
+      return click;
+    },
+  };
+}
+
+function openChartEditor(name, groups, initial, onSave) {
+  let current = initial;
+  const items = () => groups.flatMap(({ airfield, sheets }) => sheets.map((sheet) => ({ airfield, sheet })));
+  const nav = {
+    get current() { return current; },
+    neighbor(delta) {
+      const list = items();
+      const i = list.findIndex(({ sheet }) => sheet === current);
+      return i < 0 || list.length < 2 ? undefined : list[(i + delta + list.length) % list.length];
+    },
+    update(airfield, sheets) {
+      const group = groups.find((g) => g.airfield === airfield);
+      if (!group) return;
+      const wasCurrent = group.sheets.includes(current);
+      group.sheets = sheets;
+      if (wasCurrent && !sheets.includes(current)) current = sheets[0];
+    },
+    open(sheet) {
+      const entry = items().find((item) => item.sheet === sheet);
+      if (!entry) return;
+      current = sheet;
+      const changed = () => onSave(entry.airfield);
+      if (/_PAR_P\d+$/.test(sheet)) openParEditor(name, entry.airfield, nav, changed);
+      else openGndEditor(name, entry.airfield, nav, changed);
+    },
+  };
+  nav.open(initial);
+}
+
+const editorNavButtons = () => `<div class="chart-nav">
+  <button type="button" class="chart-prev" title="${t('sheet.prev')}" aria-label="${t('sheet.prev')}">‹</button>
+  <span class="chart-page" aria-live="polite"></span>
+  <button type="button" class="chart-next" title="${t('sheet.next')}" aria-label="${t('sheet.next')}">›</button></div>`;
+
+function installChartNavigation(dialog, nav, close) {
+  const prev = dialog.querySelector('.chart-prev'), next = dialog.querySelector('.chart-next');
+  let changing = false;
+  const move = async (delta) => {
+    const target = nav.neighbor(delta);
+    if (changing || !target) return;
+    changing = true;
+    try {
+      if (await close()) {
+        dialog.remove();
+        nav.open(target.sheet);
+      }
+    } finally { changing = false; }
+  };
+  prev.onclick = () => move(-1);
+  next.onclick = () => move(1);
+  dialog.addEventListener('keydown', (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing
+      || e.target.closest('input, textarea, select, [contenteditable], [role="listbox"]')) return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      move(e.key === 'ArrowLeft' ? -1 : 1);
+    }
+  });
+  return (busy) => {
+    prev.disabled = busy || !nav.neighbor(-1);
+    next.disabled = busy || !nav.neighbor(1);
+    const parts = nav.current?.match(/_(GND|PAR)_P(\d+)$/);
+    dialog.querySelector('.chart-page').textContent = parts ? `${parts[1]} P${parts[2]}` : '';
+  };
+}
+
+async function openGndEditor(name, airfield, nav, onSave) {
+  if (document.querySelector('.par-editor')) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'par-editor';
+  dialog.innerHTML = `<div class="par-header"><strong></strong>
+    ${editorNavButtons()}
+    <button type="button" class="par-close" aria-label="${t('ui.close')}" title="${t('ui.close')}">×</button></div>
+    <div class="par-workspace"><div class="par-paper"><svg viewBox="0 0 768 1024">
+      <image width="768" height="1024"></image></svg></div>
+      <aside class="par-sidebar"><div class="gnd-controls">
+        <label><input type="checkbox" class="gnd-points">${t('gnd.points')}</label>
+        <label class="gnd-table-label"><input type="checkbox" class="gnd-table">${t('gnd.table')}</label>
+        <div class="sub gnd-dependency" hidden>${t('gnd.dependency')}</div>
+        <div class="par-error" role="alert"></div>
+      </div></aside></div>`;
+  const q = (s) => dialog.querySelector(s);
+  const points = q('.gnd-points'), table = q('.gnd-table'), svg = q('svg');
+  q('.par-header strong').textContent = `${t('gnd.edit')} · ${airfield}`;
+  let opts, busy = true;
+  const refresh = () => {
+    points.disabled = busy || !opts;
+    table.disabled = busy || !opts?.points;
+    points.checked = !!opts?.points;
+    table.checked = !!(opts?.points && opts.table);
+    q('.gnd-dependency').hidden = !!opts?.points || !opts;
+    refreshNav(busy);
+  };
+  const zoom = chartZoom(q('.par-paper'));
+  svg.onpointerdown = (e) => { if (e.button === 0) zoom.down(e); };
+  svg.onpointermove = zoom.move;
+  svg.onpointerup = zoom.up;
+  svg.onpointercancel = zoom.cancel;
+  const show = (reset = false) => {
+    if (reset) zoom.reset();
+    if (!nav.current) return;
+    const url = `${PREVIEW_BASE}/${encodeURIComponent(name)}/${curYear}/${encodeURIComponent(nav.current)}.svg?t=${Date.now()}`;
+    q('image').setAttribute('href', url);
+  };
+  const close = () => { if (busy || !dialog.open) return false; dialog.close(); return true; };
+  const refreshNav = installChartNavigation(dialog, nav, close);
+  q('.par-close').onclick = close;
+  dialog.oncancel = (e) => { e.preventDefault(); close(); };
+  dialog.onclose = () => dialog.remove();
+  const change = (field, value) => {
+    if (busy || !opts) return;
+    const next = { ...opts, [field]: value };
+    busy = true;
+    refresh();
+    q('.par-error').textContent = '';
+    invoke('save_gnd_options', { name, airfield, options: next }).then(async () => {
+      opts = next;
+      onSave();
+      const visible = await invoke('cached_sheets', { name, airfield });
+      const current = nav.current;
+      nav.update(airfield, visible);
+      show(nav.current !== current);
+    }).catch((e) => { q('.par-error').textContent = I18n.err(e); })
+      .finally(() => { busy = false; refresh(); });
+  };
+  points.onchange = () => change('points', points.checked);
+  table.onchange = () => change('table', table.checked);
+  document.body.append(dialog);
+  dialog.showModal();
+  show();
+  refresh();
+  try { opts = await invoke('load_gnd_options', { name, airfield }); }
+  catch (e) { q('.par-error').textContent = I18n.err(e); }
+  finally { busy = false; refresh(); }
+}
+
+async function openParEditor(name, airfield, nav, onSave) {
+  if (document.querySelector('.par-editor')) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'par-editor';
+  dialog.setAttribute('aria-labelledby', 'par-title');
+  dialog.innerHTML = `<div class="par-header">
+    <strong id="par-title"></strong>
+    ${editorNavButtons()}
+    <button type="button" class="par-close" aria-label="${t('ui.close')}" title="${t('ui.close')}">×</button>
+    </div>
+    <div class="par-workspace">
+      <div class="par-paper">
+        <div class="par-placement" aria-live="polite" hidden>${t('par.place')}</div>
+        <svg viewBox="0 0 768 1024">
+          <clipPath id="par-editor-clip"><rect x="30" y="50" width="708" height="722"></rect></clipPath>
+          <image width="768" height="1024"></image><g class="par-points" clip-path="url(#par-editor-clip)"></g>
+        </svg>
+      </div>
+      <aside class="par-sidebar">
+        <strong>${t('par.labels')}</strong>
+        <div class="par-controls" hidden>
+          <div class="par-empty sub">${t('par.empty')}</div>
+          <div class="par-labels" role="listbox" tabindex="0" aria-label="${t('par.labels')}" aria-keyshortcuts="F2 Delete" hidden></div>
+          <div class="par-label-actions">
+            <button type="button" class="par-add" aria-pressed="false">${t('par.add')}</button>
+            <button type="button" class="par-remove" title="${t('par.remove')}" aria-keyshortcuts="Delete" disabled>${t('par.delete')}</button>
+            <button type="button" class="par-restore" title="${t('par.restore_hint')}">${t('par.restore')}</button>
+          </div>
+          <div class="par-selection" hidden>
+            <label class="par-visibility"><input type="checkbox" class="par-hide"> ${t('par.hide_sheet')}</label>
+            <button type="button" class="par-reposition" aria-pressed="false">${t('par.reposition')}</button>
+          </div>
+          <div class="par-instructions sub">${t('par.help')}</div>
+        </div>
+        <div class="par-warning sub" aria-live="polite" hidden></div>
+        <div class="par-error" role="alert"></div>
+        <div class="par-save-error" role="alert"></div>
+      </aside>
+    </div>`;
+  const q = (s) => dialog.querySelector(s);
+  const list = q('.par-labels');
+  const board = q('svg'), layer = q('.par-points'), image = q('image');
+  q('#par-title').textContent = `${t('par.edit')} · ${airfield}`;
+  const zoom = chartZoom(q('.par-paper'));
+  const context = () => ({ name, airfield, sheet: nav.current });
+  const pageKey = () => String(Number(nav.current.slice(nav.current.lastIndexOf('_PAR_P') + 6)));
+  let doc, custom = false, points = [], selected = -1, placing = false, drag = null, busy = false, url, layout;
+  let editing = null;
+  let writes = Promise.resolve(true), pendingWrites = 0;
+  const inside = ([x, y]) => x > 30 && x < 738 && y > 50 && y < 772;
+  const coords = zoom.coords;
+  const message = (text) => { q('.par-error').textContent = text; };
+  function queueWrite(candidate) {
+    const snapshot = candidate && structuredClone(candidate);
+    pendingWrites += 1;
+    writes = writes.then(async () => {
+      try {
+        if (snapshot) await invoke('save_par_customization', { name, airfield, doc: snapshot });
+        else await invoke('reset_par_customization', { name, airfield });
+      } catch (e) {
+        q('.par-save-error').textContent = I18n.err(e);
+        return false;
+      }
+      q('.par-save-error').textContent = '';
+      onSave();
+      return true;
+    }).finally(() => { pendingWrites -= 1; });
+    return writes;
+  }
+  function saveEdit() {
+    custom = true;
+    doc = { ...doc, layout: layout || undefined };
+    queueWrite(doc);
+  }
+  const setPoint = (el, [x, y]) => { el.setAttribute('x', x); el.setAttribute('y', y); };
+  const pageLabel = () => doc?.labels[selected]?.pages?.[pageKey()];
+  const onThisPage = (change) => {
+    const label = doc.labels[selected];
+    return {
+      ...doc, labels: doc.labels.map((l, i) => i === selected ? {
+        ...label, pages: { ...label.pages, [pageKey()]: { ...pageLabel(), ...change } },
+      } : l),
+    };
+  };
+  function warn() {
+    const notes = [];
+    if (doc?.manual && doc.layout && layout && doc.layout !== layout) notes.push(t('par.layout_changed'));
+    if ([...layer.children].some((el) => {
+      const { x, y, width, height } = el.getBBox();
+      return width > 0 && (!inside([x, y]) || !inside([x + width, y + height]));
+    })) notes.push(t('par.clipped'));
+    const warning = q('.par-warning');
+    warning.textContent = notes.join(' ');
+    warning.hidden = !notes.length;
+  }
+  function draw() {
+    q('.par-controls').hidden = !doc;
+    q('.par-selection').hidden = !doc?.manual || selected < 0;
+    q('.par-empty').hidden = !!doc?.labels.length;
+    list.hidden = !doc?.labels.length;
+    q('.par-placement').hidden = !placing;
+    q('.par-placement').textContent = placing === 'move' ? t('par.place_existing') : t('par.place');
+    q('.par-add').setAttribute('aria-pressed', String(placing === 'new'));
+    q('.par-reposition').setAttribute('aria-pressed', String(placing === 'move'));
+    q('.par-hide').checked = !!pageLabel()?.hidden;
+    list.replaceChildren();
+    layer.replaceChildren();
+    if (!doc) return;
+    doc.labels.forEach((l, i) => {
+      const p = points[i];
+      const row = document.createElement('div');
+      row.id = `par-label-${i}`;
+      row.dataset.i = i;
+      row.setAttribute('role', 'option');
+      row.textContent = l.text || t('par.name');
+      list.append(row);
+      if (!doc.manual || !p || !inside(p)) return;
+      const el = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      el.dataset.i = i;
+      el.textContent = l.text;
+      el.classList.toggle('selected', selected === i);
+      setPoint(el, p);
+      layer.append(el);
+    });
+    showSelection();
+    board.classList.toggle('placing', placing);
+    warn();
+  }
+  function showSelection(scroll = false) {
+    for (const row of list.children) row.setAttribute('aria-selected', String(+row.dataset.i === selected));
+    for (const el of layer.children) el.classList.toggle('selected', +el.dataset.i === selected);
+    if (selected >= 0) {
+      const row = list.children[selected];
+      list.setAttribute('aria-activedescendant', row.id);
+      if (scroll) row.scrollIntoView({ block: 'nearest' });
+    } else {
+      list.removeAttribute('aria-activedescendant');
+    }
+    q('.par-selection').hidden = !doc?.manual || selected < 0;
+    q('.par-hide').checked = !!pageLabel()?.hidden;
+  }
+  function controls() {
+    for (const el of dialog.querySelectorAll('.par-sidebar button, .par-sidebar input')) el.disabled = busy || !doc;
+    refreshNav(busy);
+    list.setAttribute('aria-disabled', String(busy || !doc?.manual));
+    if (busy || !doc) return;
+    q('.par-add').disabled = !doc.manual || doc.labels.length >= 100;
+    q('.par-restore').disabled = !custom;
+    q('.par-remove').disabled = !doc.manual || selected < 0;
+    q('.par-hide').disabled = q('.par-remove').disabled;
+    q('.par-reposition').disabled = q('.par-remove').disabled || !!pageLabel()?.hidden;
+  }
+  function setPreview([svg, xy, stamp]) {
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    image.setAttribute('href', url);
+    points = xy;
+    layout = stamp;
+  }
+  async function preview(candidate = doc) {
+    setPreview(await invoke('par_editor_preview', { ...context(), doc: candidate, draft: false }));
+  }
+  async function run(action) {
+    if (busy) return;
+    if (editing) finishRename(true);
+    busy = true;
+    controls();
+    try { await action(); }
+    catch (e) { message(I18n.err(e)); }
+    finally { busy = false; controls(); }
+  }
+  async function close() {
+    if (busy || !dialog.open) return false;
+    if (editing) finishRename(true);
+    if (pendingWrites && !await writes) return false;
+    if (!dialog.open || busy) return false;
+    dialog.close();
+    return true;
+  }
+  const refreshNav = installChartNavigation(dialog, nav, close);
+  dialog.oncancel = (e) => {
+    e.preventDefault();
+    if (placing && !busy) { placing = false; draw(); }
+    else close();
+  };
+  dialog.onclose = () => { if (url) URL.revokeObjectURL(url); dialog.remove(); };
+  q('.par-close').onclick = close;
+  const autoLabels = () => invoke('par_editor_auto_labels', { name, airfield });
+  function selectLabel(i) {
+    if (editing) finishRename(true);
+    selected = i;
+    placing = false;
+    q('.par-placement').hidden = true;
+    q('.par-add').setAttribute('aria-pressed', 'false');
+    q('.par-reposition').setAttribute('aria-pressed', 'false');
+    board.classList.remove('placing');
+    showSelection(true);
+    controls();
+  }
+  list.onclick = (e) => {
+    const row = e.target.closest('[role="option"]');
+    if (busy || !row || e.target.matches('input')) return;
+    selectLabel(+row.dataset.i);
+    list.focus();
+  };
+  list.ondblclick = (e) => {
+    if (!e.target.matches('input') && e.target.closest('[role="option"]')) startRename();
+  };
+  list.onkeydown = (e) => {
+    if (busy || e.target !== list || !doc?.labels.length) return;
+    const last = doc.labels.length - 1;
+    if (e.key === 'ArrowDown') selectLabel(Math.min(last, selected + 1));
+    else if (e.key === 'ArrowUp') selectLabel(selected < 0 ? last : Math.max(0, selected - 1));
+    else if (e.key === 'Home') selectLabel(0);
+    else if (e.key === 'End') selectLabel(last);
+    else if (e.key === 'F2' || e.key === 'Enter') startRename();
+    else return;
+    e.preventDefault();
+  };
+  q('.par-add').onclick = () => { placing = placing === 'new' ? false : 'new'; message(''); draw(); };
+  q('.par-reposition').onclick = () => { placing = placing === 'move' ? false : 'move'; message(''); draw(); };
+  q('.par-restore').onclick = () => run(async () => {
+    if (!custom || !window.confirm(t('par.restore_confirm'))) return;
+    const candidate = { ...doc, layout: layout || undefined, labels: await autoLabels() };
+    const next = await invoke('par_editor_preview', { ...context(), doc: candidate, draft: false });
+    if (!await queueWrite(null)) return;
+    custom = false;
+    setPreview(next);
+    doc = candidate;
+    selected = -1;
+    placing = false;
+    draw();
+    message('');
+  });
+  q('.par-hide').onchange = (e) => run(async () => {
+    const candidate = onThisPage({ hidden: e.target.checked });
+    try { await preview(candidate); doc = candidate; placing = false; saveEdit(); }
+    finally { draw(); }
+  });
+  const removeLabel = () => {
+    if (busy || !doc?.manual || selected < 0) return;
+    const restoreFocus = dialog.contains(document.activeElement);
+    doc.labels.splice(selected, 1);
+    points.splice(selected, 1);
+    selected = -1;
+    placing = false;
+    drag = null;
+    saveEdit();
+    draw();
+    controls();
+    if (restoreFocus) (doc.labels.length ? list : q('.par-add')).focus();
+  };
+  q('.par-remove').onclick = removeLabel;
+  dialog.addEventListener('keydown', (e) => {
+    if (e.key !== 'Delete' || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey
+        || e.target.matches('input, textarea, [contenteditable]') || q('.par-remove').disabled) return;
+    e.preventDefault();
+    if (!e.repeat) removeLabel();
+  });
+  function finishRename(commit, focus = false) {
+    if (!editing) return;
+    const { index, field } = editing;
+    editing = null;
+    const text = commit ? field.value.trim() : '';
+    const label = doc.labels[index];
+    const row = list.children[index];
+    const mark = layer.querySelector(`[data-i="${index}"]`);
+    if (text && text !== label.text) {
+      label.text = text;
+      saveEdit();
+    }
+    if (!label.text) { // A newly placed, unnamed label is always the last row.
+      doc.labels.splice(index, 1);
+      points.splice(index, 1);
+      row.remove();
+      mark?.remove();
+      selected = -1;
+      list.hidden = !doc.labels.length;
+      q('.par-empty').hidden = !!doc.labels.length;
+      showSelection();
+    } else {
+      row.textContent = label.text;
+      if (mark) mark.textContent = label.text;
+    }
+    controls();
+    warn();
+    if (focus) (doc.labels.length ? list : q('.par-add')).focus();
+  }
+  function startRename() {
+    if (busy || !doc?.manual || selected < 0 || editing) return;
+    const row = list.children[selected];
+    const field = document.createElement('input');
+    field.className = 'par-name';
+    field.maxLength = 80;
+    field.value = doc.labels[selected].text;
+    field.setAttribute('aria-label', t('par.name'));
+    editing = { index: selected, field };
+    row.replaceChildren(field);
+    field.onblur = () => finishRename(true);
+    field.onkeydown = (e) => {
+      if (e.isComposing || !['Enter', 'Escape'].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      finishRename(e.key === 'Enter', true);
+    };
+    field.focus();
+    field.select();
+  }
+  board.onpointerdown = (e) => {
+    if (busy || !doc?.manual || e.button !== 0) return;
+    if (editing) finishRename(true);
+    const i = +e.target.dataset.i;
+    const start = points[i];
+    if (placing || !start) { zoom.down(e); return; }
+    const p = coords(e);
+    selectLabel(i);
+    drag = { start, offset: [start[0] - p[0], start[1] - p[1]], id: e.pointerId };
+    board.setPointerCapture(e.pointerId);
+  };
+  const dragged = (e) => coords(e).map((v, i) => v + drag.offset[i]);
+  board.onpointermove = (e) => {
+    if (drag?.id === e.pointerId) setPoint(layer.querySelector(`[data-i="${selected}"]`), dragged(e));
+    else zoom.move(e);
+  };
+  board.onpointercancel = () => { zoom.cancel(); drag = null; draw(); };
+  board.onpointerup = (e) => {
+    if (drag?.id !== e.pointerId) {
+      if (!zoom.up(e) || !placing || busy) return;
+      const p = coords(e);
+      if (!inside(p)) return;
+      let added = false;
+      run(async () => {
+        const [x, z] = await invoke('par_editor_position', { ...context(), x: p[0], y: p[1] });
+        if (placing === 'move') {
+          doc = onThisPage({ position: { x, z }, hidden: false });
+          points[selected] = p;
+          saveEdit();
+        } else {
+          doc.labels.push({ text: '', x, z });
+          points.push(p);
+          selected = doc.labels.length - 1;
+          added = true;
+        }
+        placing = false;
+        message('');
+        draw();
+      }).then(() => { if (added) startRename(); });
+      return;
+    }
+    const p = dragged(e);
+    const moved = Math.hypot(p[0] - drag.start[0], p[1] - drag.start[1]) > 0.5;
+    drag = null;
+    if (!moved) list.focus();
+    if (!moved || !inside(p)) { draw(); return; }
+    run(async () => {
+      try {
+        const [x, z] = await invoke('par_editor_position', { ...context(), x: p[0], y: p[1] });
+        doc = onThisPage({ position: { x, z }, hidden: false });
+        points[selected] = p;
+        saveEdit();
+      } finally { draw(); }
+    });
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  await run(async () => {
+    const stored = await invoke('load_par_customization', { name, airfield });
+    const candidate = stored?.manual ? stored : {
+      version: 1, terrain: name, airfield, manual: true, labels: await autoLabels(),
+    };
+    await preview(candidate);
+    doc = candidate;
+    custom = !!stored?.manual;
+    draw();
+    message('');
+  });
+}
+
 let infoAf = null;                                  // airfield of the open info box (redrawn on a language change)
 async function showInfo(a) {
   hideHover();
@@ -766,7 +1358,13 @@ async function showInfo(a) {
     note.textContent = st === 'ok' ? '' : st === 'nodata' ? t('info.wait_data')
       : cached.length ? t('info.updating') : t('info.drawing');
     if (st !== 'ok') invoke('prioritize', { airfields: [a.name] });
-    showSheets(out, cached, false);
+    const name = info.name;
+    const onSave = () => {
+      if (info?.name !== name) return;
+      update();
+      sheetsReady.batch?.(a.name);
+    };
+    showSheets(out, cached, false, out, (sheet) => openChartEditor(name, [{ airfield: a.name, sheets: cached }], sheet, onSave));
   };
   sheetsReady.info = (af) => { if (af === a.name) update(); };
   hooks.year.info = update;
@@ -903,9 +1501,18 @@ async function openBatch() {
     const names = sorted();
     const waiting = names.filter((a) => status[a] !== 'ok');
     if (waiting.length) invoke('prioritize', { airfields: waiting });
-    const m = names.length ? await invoke('cached_sheets_many', { name: info.name, airfields: names }) : {};
+    const name = info.name;
+    const m = names.length ? await invoke('cached_sheets_many', { name, airfields: names }) : {};
+    if (info?.name !== name) return;
     exportSel = names.flatMap((n) => m[n] || []);
-    showSheets(res, exportSel, true, null);
+    showSheets(res, exportSel, true, null, (sheet) => {
+      const groups = names.map((airfield) => ({ airfield, sheets: m[airfield] || [] }));
+      openChartEditor(name, groups, sheet, (af) => {
+        if (info?.name !== name) return;
+        sheetsReady.info?.(af);
+        sheetsReady.batch?.(af);
+      });
+    });
     showPending();
     const b = $('batch-btn');
     b.disabled = !exportSel.length;

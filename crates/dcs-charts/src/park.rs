@@ -270,19 +270,22 @@ impl Chart {
                 continue;
             }
             let det = self.detail.get(&rn).copied();
+            let want = self.plv(r);
             if ramps.len() == 1 && !(det.is_some() && !focus) {
+                if self.deferred {
+                    g.push(Self::par_seed(&rn, want));
+                }
                 continue;
             }
-            let want = self.plv(r);
             if !((MX0 as f64) < want.0 && want.0 < MX1 as f64 && (MY0 as f64) < want.1 && want.1 < MY1 as f64) {
                 continue;
             }
             if let (Some(p), false) = (det, focus) {
                 if let Some(res) = place(&mut pl, &rn, 9.5, (want.0, want.1 + 6.0), 2.2) {
-                    g.push(tc(res.0, res.1 - 6.0, &rn, 9.5, "bold", "#000", None) + &tc(res.0, res.1 + 7.0, &format!("see P{p}"), 8, "normal", "#000", None));
+                    g.push(self.par_auto(&rn, (res.0, res.1 - 6.0), tc(res.0, res.1 - 6.0, &rn, 9.5, "bold", "#000", None)) + &tc(res.0, res.1 + 7.0, &format!("see P{p}"), 8, "normal", "#000", None));
                 }
             } else if let Some(res) = place(&mut pl, &rn, 9.5, want, 1.0) {
-                g.push(tc(res.0, res.1, &rn, 9.5, "bold", "#000", None));
+                g.push(self.par_auto(&rn, res, tc(res.0, res.1, &rn, 9.5, "bold", "#000", None)));
             }
         }
         if let Some(t) = twp {
@@ -374,7 +377,8 @@ impl Chart {
         }
         o.push("</g>".into());
         o.push(format!("<rect x=\"{ix}\" y=\"{iy}\" width=\"{w:.1}\" height=\"{h:.1}\" fill=\"none\" stroke=\"#000\" stroke-width=\"1\"/>"));
-        o.push(ta(ixf + 6.0, iyf + 14.0, ramp, 8.5, "bold", "start"));
+        let title = ta(ixf + 6.0, iyf + 14.0, ramp, 8.5, "bold", "start");
+        o.push(self.par_auto(ramp, (ixf + 6.0 + ramp.chars().count() as f64 * 2.4, iyf + 11.0), title));
         pl.add([[ixf - 3.0, iyf - 3.0, ixf + w + 3.0, iyf + h + 3.0]], true);
         Some(o)
     }
@@ -404,6 +408,7 @@ impl Chart {
             );
         }
         t.extend(self.scale_bar(545, y0));
+        let table_start = t.len();
         let stands = self.stands();
         let focus = !self.focus.is_empty();
         let mut rows: Vec<(String, String, String, String)> = vec![];
@@ -477,11 +482,39 @@ impl Chart {
                 "",
             ));
         }
+        if self.deferred {
+            t.insert(table_start, "<!--PAR-AUTO-->".into());
+            t.push("<!--/PAR-AUTO-->".into());
+        }
         t
     }
 
+    fn par_seed(name: &str, (x, y): Pt) -> String {
+        let data = serde_json::to_string(&(name, x, y)).unwrap_or_default().replace("--", "\\u002d\\u002d");
+        format!("<!--PAR-SEED:{data}-->")
+    }
+
+    fn par_auto(&self, name: &str, point: Pt, svg: String) -> String {
+        if self.deferred {
+            format!("{}<!--PAR-AUTO-->{svg}<!--/PAR-AUTO-->", Self::par_seed(name, point))
+        } else {
+            svg
+        }
+    }
+
     pub fn par_page(&mut self) -> String {
-        let g = self.park();
+        let mut g = self.park();
+        if self.deferred {
+            // Chart projection is affine in geographic coordinates. Keep control points
+            // in the cached base sheet so manual labels can be composed without rerendering.
+            let (a, b) = self.inv(0.0, 0.0);
+            let (c, d) = self.inv(100.0, 0.0);
+            let (e, f) = self.inv(0.0, 100.0);
+            g.push(format!("<!--PAR-GRID:{a},{b},{c},{d},{e},{f}--><!--PAR-LABELS-->"));
+            let layout = [&self.d["nodes"], &self.d["network"], &self.d["runway_geometry"]];
+            let stamp = crc32(&serde_json::to_vec(&layout).unwrap_or_default());
+            g.push(format!("<!--PAR-LAYOUT:{stamp:08x}-->"));
+        }
         let tb = self.par_tables();
         self.page_frame("AIRCRAFT PARKING POSITIONS", &g, &tb, false)
     }

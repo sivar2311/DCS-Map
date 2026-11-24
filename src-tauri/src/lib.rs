@@ -12,6 +12,7 @@ mod runway_pass;
 mod satellite;
 mod scenery;
 mod sheets;
+mod customizations;
 mod vector_colours;
 
 use dcs_core::{projection, rn5, sup5, surface};
@@ -516,7 +517,7 @@ fn cached_sheets_many(name: String, airfields: Vec<String>, state: tauri::State<
         airfields
             .iter()
             .filter_map(|a| {
-                let s = dcs_charts::output::cached(&job, a, &fps);
+                let s = sheets::cached_visible(&job, a, &fps);
                 (!s.is_empty()).then(|| (a.clone(), serde_json::json!(s)))
             })
             .collect(),
@@ -595,6 +596,7 @@ struct PlanItem {
 /// the files a save would write (with those that exist already); names with the map's current year
 #[tauri::command]
 fn save_plan(name: String, sheets: Vec<String>, path: String, kind: String) -> Result<Vec<PlanItem>, String> {
+    let sheets = sheets::exportable(&name, sheets);
     Ok(sheets::save_plan(&sheets, std::path::Path::new(&path), &kind, home::map_year(&name).0, Some(&name))?
         .into_iter()
         .map(|(p, _)| PlanItem { exists: p.exists(), file: p.to_string_lossy().to_string() })
@@ -616,6 +618,7 @@ async fn save_write(app: tauri::AppHandle, name: String, sheets: Vec<String>, pa
     let list = airfields(name.clone(), state.clone());
     tauri::async_runtime::spawn_blocking(move || {
         let year = home::map_year(&name).0;
+        let sheets = sheets::exportable(&name, sheets);
         let plan = sheets::save_plan(&sheets, std::path::Path::new(&path), &kind, year, Some(&name))?;
         // overview page of 'PDF (gesamt)': the airfields in the chart style with their pages
         let ov = |items: &[(String, usize)]| -> Result<(String, Vec<overview::Link>), String> {
@@ -922,7 +925,10 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler![list_maps, open_map, map_layers, to_ll, from_ll, towns, navaids, airfields, airfield_details, render_charts, render_batch, cached_airfields,
-            cached_sheets, pick_folder, settings, set_dcs_dir, extract_map, airfield_overlay, map_years, set_map_year, sheet_status, cached_sheets_many, save_dialog, save_plan, save_write, save_cancel, prioritize, open_saved, set_data_dir, start_args, set_lang])
+            cached_sheets, pick_folder, settings, set_dcs_dir, extract_map, airfield_overlay, map_years, set_map_year, sheet_status, cached_sheets_many, save_dialog, save_plan, save_write, save_cancel, prioritize, open_saved, set_data_dir, start_args, set_lang,
+            customizations::load_par_customization, customizations::save_par_customization,
+            customizations::par_editor_preview, customizations::par_editor_position, customizations::par_editor_auto_labels,
+            customizations::reset_par_customization, customizations::load_gnd_options, customizations::save_gnd_options])
         .run(tauri::generate_context!())
         .expect("error while running the DCS map viewer");
 }

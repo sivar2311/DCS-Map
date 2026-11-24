@@ -1,6 +1,6 @@
 # DCS Map Viewer
 
-[English](README.md) · **Deutsch**
+[English](README.md) · **Deutsch** · [Changelog](CHANGELOG.md)
 
 Eine Karte jeder DCS-World-Map, die auf deinem Rechner installiert ist, mit fertigen Flugplatzkarten für jeden
 Flugplatz, fürs Kneeboard oder zum Ausdrucken.
@@ -41,11 +41,17 @@ DCS-Mission und keine zusätzlichen Programme und ändert nichts an DCS. DCS mus
 - Jahr wählbar: Die Missweisung und die magnetischen Pistenkurse richten sich danach, wie in einer DCS-Mission
   dieses Datums.
 - Filter nach Flugplatzart (Flughäfen, Graspisten, Hubschrauberlandeplätze …).
+- Ein Klick auf ein Vorschaubild im Flugplatz-Infofenster oder in der linken Flugplatzauswahl öffnet den Editor.
+  Mit **‹ / ›** blätterst du in der linken Flugplatzauswahl durch alle angehakten Plätze. Ziehen verschiebt das
+  Blatt; ein Klick auf die Zoom-Prozentzahl passt es wieder ein.
+  Auf GND ist die Koordinatentabelle nur mit eingeblendeten Holding-Point-Markierungen sichtbar.
+  Auf PAR lassen sich Vorfeldnamen hinzufügen, umbenennen, löschen oder pro Blatt verschieben oder ausblenden.
+  Änderungen werden automatisch gespeichert und in Vorschau und Export verwendet. **Reset** stellt die automatische PAR-Beschriftung wieder her.
 - **Export** eines oder vieler Flugplätze auf einmal als PNG, SVG oder PDF. Ein PDF einer ganzen Map beginnt mit
   einer Übersichtsseite, auf der jeder Flugplatz zu seinen Karten verlinkt.
 
 Beim ersten Öffnen einer Map werden die Karten im Hintergrund gezeichnet; ein Fortschrittsbalken zeigt den Stand.
-Danach sind sie sofort da und werden erst nach einem DCS-Update neu gezeichnet.
+Danach sind sie sofort da. Änderungen an Vorfeldnamen erfordern keine erneute Flugplatzextraktion.
 
 ## Erste Schritte
 
@@ -54,7 +60,7 @@ Danach sind sie sofort da und werden erst nach einem DCS-Update neu gezeichnet.
 3. Eine Map wählen. Das erste Öffnen dauert eine Weile (die Flugplätze werden gelesen und die Karten gezeichnet),
    danach geht es schnell.
 
-Seine Daten (Einstellungen, gelesene Flugplätze, gezeichnete Karten) legt der Viewer neben der exe ab, oder in
+Seine Daten (Einstellungen, Kartenanpassungen, gelesene Flugplätze, gezeichnete Karten) legt der Viewer neben der exe ab, oder in
 `%LOCALAPPDATA%\DCS Map Viewer`, wenn dieser Ordner nicht beschreibbar ist. *Einstellungen* zeigt, wo, und
 erlaubt, ihn zu verschieben.
 

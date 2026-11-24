@@ -81,7 +81,7 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// choose the data folder (empty: back to the default); copy: take config, presets, extracted data and cache along
+/// choose the data folder (empty: back to the default); copy: take user settings, extracted data and cache along
 pub fn set_data_dir(path: &str, copy: bool) -> Result<(), String> {
     let target = if path.is_empty() { default_dir() } else { PathBuf::from(path) };
     if !writable(&target) {
@@ -89,7 +89,7 @@ pub fn set_data_dir(path: &str, copy: bool) -> Result<(), String> {
     }
     let cur = home().dir.clone();
     if copy && target != cur {
-        for n in ["config.json", "presets", "data", "cache"] {
+        for n in ["config.json", "presets", "data", "cache", "customizations"] {
             let s = cur.join(n);
             if s.is_dir() {
                 copy_dir(&s, &target.join(n)).map_err(|e| e.to_string())?;

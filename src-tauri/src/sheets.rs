@@ -68,13 +68,69 @@ fn variation(name: &str, terrain: &Path, fps: &Map<String, Value>, sheet: &str, 
 pub fn sheet_svg(name: &str, terrain: &Path, sheet: &str, year: i32) -> Option<String> {
     let cache = home::cache_dir(name);
     let svg = output::read_sheet_svg(&cache, sheet)?;
-    let v = variation(name, terrain, &output::read_fps(&cache), sheet, year);
-    Some(output::apply_var(&svg, v, year))
+    let fps = output::read_fps(&cache);
+    let v = variation(name, terrain, &fps, sheet, year);
+    let svg = output::apply_var(&svg, v, year);
+    if let Some(opts) = gnd_options(name, sheet, &fps) {
+        if sheet.ends_with("_GND_P2") && !opts.table_visible() { return None; }
+        return Some(crate::customizations::apply_gnd(&svg, opts));
+    }
+    Some(match par_customization(name, sheet, &fps) {
+        Some(doc) => crate::customizations::apply(&svg, terrain, sheet, &doc).unwrap_or(svg),
+        None => svg,
+    })
+}
+
+fn sheet_airfield<'a>(sheet: &str, fps: &'a Map<String, Value>) -> Option<&'a str> {
+    fps.iter().find(|(_, r)| {
+        r["sheets"].as_array().is_some_and(|a| a.iter().any(|x| x.as_str() == Some(sheet)))
+    }).map(|(airfield, _)| airfield.as_str())
+}
+
+fn gnd_options(name: &str, sheet: &str, fps: &Map<String, Value>) -> Option<crate::customizations::GndOptions> {
+    if !sheet.ends_with("_GND_P1") && !sheet.ends_with("_GND_P2") { return None; }
+    crate::customizations::read_gnd_options(name, sheet_airfield(sheet, fps)?).ok()
+}
+
+pub fn exportable(name: &str, mut sheets: Vec<String>) -> Vec<String> {
+    if sheets.iter().any(|s| s.ends_with("_GND_P2")) {
+        let fps = output::read_fps(&home::cache_dir(name));
+        sheets.retain(|s| !s.ends_with("_GND_P2") || gnd_options(name, s, &fps).is_none_or(|o| o.table_visible()));
+    }
+    sheets
+}
+
+fn par_customization(name: &str, sheet: &str, fps: &Map<String, Value>) -> Option<crate::customizations::Customization> {
+    if !sheet.rsplit_once('_')?.0.ends_with("_PAR") {
+        return None;
+    }
+    let (airfield, _) = fps.iter().find(|(_, r)| {
+        r["sheets"].as_array().is_some_and(|a| a.iter().any(|x| x.as_str() == Some(sheet)))
+    })?;
+    crate::customizations::load(&home::home().dir, name, airfield).ok().flatten().filter(|d| d.manual)
 }
 
 /// thumbnail of a cached sheet (made from the SVG when missing)
 pub fn thumb_file(name: &str, sheet: &str) -> Option<Vec<u8>> {
     let cache = home::cache_dir(name);
+    if sheet.ends_with("_GND_P1") || sheet.ends_with("_GND_P2") {
+        if let Some(opts) = gnd_options(name, sheet, &output::read_fps(&cache)) {
+            if !opts.table_visible() {
+                if sheet.ends_with("_GND_P2") { return None; }
+                let svg = output::read_sheet_svg(&cache, sheet)?;
+                let svg = crate::customizations::apply_gnd(&output::apply_var(&svg, None, 0), opts);
+                return output::thumb(&svg, output::shared_options(), output::THUMB_W).ok();
+            }
+        }
+    }
+    if sheet.rsplit_once('_').is_some_and(|(s, _)| s.ends_with("_PAR")) {
+        if let Some(doc) = par_customization(name, sheet, &output::read_fps(&cache)) {
+            let svg = output::read_sheet_svg(&cache, sheet)?;
+            if let Some(svg) = crate::customizations::apply(&svg, &home::terrains_dir().join(name), sheet, &doc) {
+                return output::thumb(&svg, output::shared_options(), output::THUMB_W).ok();
+            }
+        }
+    }
     let tf = output::thumb_path(&cache, sheet);
     if let Ok(b) = std::fs::read(&tf) {
         return Some(b);
@@ -95,7 +151,17 @@ pub fn status(own: &Own, airfields: &[String]) -> Map<String, Value> {
 
 /// cached sheets of one airfield (whatever their state)
 pub fn cached_sheets(own: &Own, airfield: &str) -> Vec<String> {
-    output::cached(&own.job(), airfield, &own.fps())
+    cached_visible(&own.job(), airfield, &own.fps())
+}
+
+pub fn cached_visible(job: &Job<'_>, airfield: &str, fps: &Map<String, Value>) -> Vec<String> {
+    let mut sheets = output::cached(job, airfield, fps);
+    if sheets.iter().any(|s| s.ends_with("_GND_P2"))
+        && crate::customizations::read_gnd_options(job.map, airfield).is_ok_and(|o| !o.table_visible())
+    {
+        sheets.retain(|s| !s.ends_with("_GND_P2"));
+    }
+    sheets
 }
 
 // ---------------------------------------------------------------- drawing in the background
