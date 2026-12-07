@@ -115,12 +115,13 @@ python tools/check_i18n.py
 cargo build --manifest-path src-tauri/Cargo.toml
 ```
 
-Reproduce the Hamburg city mosaic through the actual Rust sampler (no webview):
+Reproduce the Hamburg city mosaic through the Rust sampler (no webview). Set
+`DCS_TERRAIN` to the path to your installed Germany Cold War terrain:
 
 ```sh
+mkdir -p scratch
 cargo run --manifest-path src-tauri/Cargo.toml --example satellite_preview -- \
-  "/mnt/c/Programme/DCS World/Mods/terrains/GermanyColdWar" \
-  "/mnt/d/clipmap-audit/hamburg_city_rust_4m.png" 11 -678 66 8
+  "$DCS_TERRAIN" scratch/hamburg_city_rust_4m.png 11 -678 66 8
 ```
 
 Arguments after the terrain/output paths are zoom, Leaflet tile x, Leaflet tile y,

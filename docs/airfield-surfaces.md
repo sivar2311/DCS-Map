@@ -71,7 +71,7 @@ Native zooms up to 21 are supported by `satellite_preview` and by the viewer's
 `satellite` tile layer. The other styles keep their previous zoom limits.
 
 At EDDH runway 05, the offline render aligns with the threshold bars, touchdown
-blocks and dark runway streaks in `Screen_261122_164346.jpg`. Pavement tone,
+blocks and dark runway streaks in a Mission Editor reference image. Pavement tone,
 blend edges and surrounding scenery still differ.
 
 Reproduce with local originals (no DCS data in the repository):
@@ -80,11 +80,11 @@ Reproduce with local originals (no DCS data in the repository):
    generate `params.npz` for the checked GermanyColdWar build.
 2. Run `satellite_preview` with `NO_SCENERY=1`, zoom 13, tile `-2711 244`,
    count `6`, to produce `ground.png`. See [handover.md](handover.md).
-3. Render and compare:
+3. Capture your own Mission Editor reference of runway 05. Choose at least three corresponding pixel landmarks and a crop for that image and the rendered preview.
 
 ```text
 python tools/research/render_eddh_materials.py <GermanyColdWar> <params.npz> <ground.png> <materials.png>
-python tools/research/compare_dcs_sat.py <Screen_261122_164346.jpg> <materials.png> <compare.png> 1358,864:1061,1166 1594,723:1333,1003 1283,721:980,1000 --crop 718 914 1490 1500
+python tools/research/compare_dcs_sat.py <reference.jpg> <materials.png> <compare.png> <pair-1> <pair-2> <pair-3> --crop <left> <top> <right> <bottom>
 ```
 
 The same modern diffuse pass can now be rendered without Python (except for

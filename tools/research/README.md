@@ -53,5 +53,10 @@ surface5 runway blocks, material-parameter table).
 | `surface5_entry_w.py` | W translation of the entries used by EDDH blocks (not a texture slice) |
 | `surface5_param_props.py` | U/V bounds and matrices of neighbouring entries, tangents/binormals of the runway block |
 
-Run from a scratch folder (e.g. `cd %TEMP% && python "D:/dev/DCS Map/tools/research/surface5_param_index.py"`),
-so `mpoffs.pkl` does not land in the repository.
+From the repository root, run probes that write temporary files from the ignored
+`scratch/` folder so generated output such as `mpoffs.pkl` stays out of Git:
+
+```sh
+mkdir -p scratch
+(cd scratch && python ../tools/research/surface5_param_index.py)
+```

@@ -26,8 +26,8 @@ projecting the indexed positions to world coordinates.
 Several authored boxes are slightly larger than the indexed geometry. Checking
 containment rather than equality recovered the four previously rejected EDDH
 records and both Batumi records. At EDDH the recovered primary and secondary
-road meshes now follow continuous village roads visible in
-`Screen_261122_164346.jpg`. This does not establish coverage of every road.
+road meshes now follow continuous village roads visible in a Mission Editor reference.
+This does not establish coverage of every road.
 Batumi was checked against ground imagery only, not against a corresponding
 Mission Editor screenshot.
 
