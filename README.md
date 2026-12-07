@@ -2,13 +2,42 @@
 
 **English** · [Deutsch](README.de.md) · [Changelog](CHANGELOG.md)
 
-A map of every DCS World terrain installed on your computer, with ready-made aerodrome charts for every airfield,
-for your kneeboard or for printing.
+Where’s the holding point? How do you get from your parking stand to the runway? DCS Map Viewer lets you check before you start the sim.
 
-The viewer reads the terrain files of your own DCS installation. It needs no internet connection, no DCS mission
-and no extra tools, and it changes nothing in DCS. DCS does not need to be running.
+Choose one of your installed DCS maps, find an airfield, and explore its runways, taxiways, and parking stands. Search for places by name or airfields by ICAO code, and measure distances and bearings right on the map.
 
-## What it can do
+The app reads the DCS map data already on your computer.
+
+## Edit airfield charts
+
+Click a chart preview to open the editor.
+
+- **Taxi chart (GND):** Hide the holding-point markers and their coordinate table to make more room for the chart. Without the table, the airfield is recentered and shown at a larger scale.
+- **Parking chart (PAR):** Add, rename, or remove apron labels. You can also move or hide labels on individual sheets. Use **Reset** to restore automatic labeling.
+
+The editor saves your changes automatically and uses them in previews and exports.
+
+## Export airfield charts
+
+Need just the taxi chart for your departure airfield, or a full set for departure, destination, and alternate? Export one airfield or select several and save their charts in one go. Depending on the airfield, you can export charts such as taxi or parking stand diagrams.
+
+- **PNG for the DCS kneeboard:** Each chart is saved as a separate image, so you can put just the pages you need in your in-cockpit kneeboard.
+- **PDF for reference or printing:** Save one airfield’s charts as a PDF. When exporting several airfields, you can create a separate PDF for each one or combine the selected charts into one document.
+- **Linked PDF overview:** Generate an overview for an entire DCS terrain and jump straight from the index to the airfield charts.
+- **SVG for editing:** Save charts as vector files if you want to edit them in a graphics app.
+
+## Getting started
+
+1. Unpack the folder and start `dcs-map-viewer.exe`.
+2. The viewer finds your DCS installation by itself. If not, set it under *Einstellungen*.
+3. Pick a map. The first opening takes a while (the airfields are read and the charts drawn); later openings are
+   quick.
+
+The viewer keeps its data (settings, chart customizations, extracted airfields, drawn charts) next to the exe, or in
+`%LOCALAPPDATA%\DCS Map Viewer` if that folder is not writable. *Einstellungen* shows where, and lets you move it.
+
+<details>
+<summary>More about the map and chart editor</summary>
 
 **Browse the maps**
 - Every installed terrain, in four looks: land use, Mission Editor map, topographic map with contour lines, and
@@ -49,21 +78,11 @@ and no extra tools, and it changes nothing in DCS. DCS does not need to be runni
   In manual PAR mode the automatic stand table is hidden and the map uses the freed space.
   Overview sheets with insets keep their layout so existing labels stay aligned.
   Changes save automatically and apply to previews and exports. **Reset** restores automatic PAR labeling.
-- **Export** one airfield or many at once as PNG, SVG or PDF. A PDF of a whole map starts with an overview page,
-  and every airfield on it links to its charts.
 
 The charts are drawn in the background the first time you open a map. A progress bar shows how far it has got.
 After that they are available immediately. Editing labels does not require extracting the airfield again.
 
-## Getting started
-
-1. Unpack the folder and start `dcs-map-viewer.exe`.
-2. The viewer finds your DCS installation by itself. If not, set it under *Einstellungen*.
-3. Pick a map. The first opening takes a while (the airfields are read and the charts drawn); later openings are
-   quick.
-
-The viewer keeps its data (settings, chart customizations, extracted airfields, drawn charts) next to the exe, or in
-`%LOCALAPPDATA%\DCS Map Viewer` if that folder is not writable. *Einstellungen* shows where, and lets you move it.
+</details>
 
 ## Command line
 

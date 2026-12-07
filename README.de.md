@@ -2,13 +2,43 @@
 
 [English](README.md) · **Deutsch** · [Changelog](CHANGELOG.md)
 
-Eine Karte jeder DCS-World-Map, die auf deinem Rechner installiert ist, mit fertigen Flugplatzkarten für jeden
-Flugplatz, fürs Kneeboard oder zum Ausdrucken.
+Wo ist der Rollhalt? Wie komme ich von meinem Stellplatz zur Piste? Mit DCS Map Viewer kannst du das vor dem Start nachschauen, ohne DCS zu öffnen.
 
-Der Viewer liest die Terrain-Dateien deiner eigenen DCS-Installation. Er braucht keine Internetverbindung, keine
-DCS-Mission und keine zusätzlichen Programme und ändert nichts an DCS. DCS muss dafür nicht laufen.
+Wähle eine deiner installierten DCS-Karten, suche nach einem Flugplatz und schau dir Start- und Landebahnen, Rollwege und Stellplätze an. Du kannst Orte nach Namen oder Flugplätze nach ICAO-Kennung suchen und Entfernungen und Richtungen direkt auf der Karte messen.
 
-## Was er kann
+Die App nutzt die DCS-Kartendaten auf deinem Rechner.
+
+## Flugplatzkarten bearbeiten
+
+Klicke auf die Kartenvorschau, um den Editor zu öffnen.
+
+- **Rollplan (GND):** Blende Rollhalte und ihre Koordinatentabelle aus, wenn du mehr Platz für den Plan möchtest. Ohne Tabelle wird der Flugplatz neu zentriert und größer dargestellt.
+- **Stellplatzplan (PAR):** Ergänze eigene Vorfeldnamen, benenne sie um oder lösche sie. Du kannst Beschriftungen auch auf einzelnen Blättern verschieben oder ausblenden. Mit **Reset** stellst du die automatische Beschriftung wieder her.
+
+Der Editor speichert deine Änderungen automatisch und übernimmt sie in Vorschau und Export.
+
+## Flugplatzkarten exportieren
+
+Brauchst du nur den Rollplan für deinen Startplatz oder gleich die Karten für Start, Ziel und Ausweichflugplatz? Du kannst einen einzelnen Flugplatz exportieren oder mehrere auswählen und ihre Karten in einem Durchgang speichern. Je nach Flugplatz kannst du zum Beispiel den Rollplan oder den Stellplatzplan exportieren.
+
+- **PNG fürs DCS-Kneeboard:** Jedes Kartenblatt wird als eigene Bilddatei gespeichert. So kannst du genau die Blätter ins Kneeboard legen, die du im Cockpit dabeihaben möchtest.
+- **PDF zum Nachschlagen und Drucken:** Speichere die Karten eines Flugplatzes als PDF. Beim Sammelexport kannst du einzelne PDFs pro Flugplatz oder ein gemeinsames PDF mit den ausgewählten Karten erstellen.
+- **Verlinkte PDF-Übersicht:** Für ein ganzes DCS-Gebiet kannst du eine Übersicht erstellen, von der aus du direkt zu den Flugplatzkarten springst.
+- **SVG zum Weiterbearbeiten:** Wenn du eine Karte in einem Grafikprogramm bearbeiten willst, kannst du sie auch als Vektordatei speichern.
+
+## Erste Schritte
+
+1. Ordner entpacken und `dcs-map-viewer.exe` starten.
+2. Der Viewer findet deine DCS-Installation selbst. Falls nicht, stelle sie unter *Einstellungen* ein.
+3. Eine Map wählen. Das erste Öffnen dauert eine Weile (die Flugplätze werden gelesen und die Karten gezeichnet),
+   danach geht es schnell.
+
+Seine Daten (Einstellungen, Kartenanpassungen, gelesene Flugplätze, gezeichnete Karten) legt der Viewer neben der exe ab, oder in
+`%LOCALAPPDATA%\DCS Map Viewer`, wenn dieser Ordner nicht beschreibbar ist. *Einstellungen* zeigt, wo, und
+erlaubt, ihn zu verschieben.
+
+<details>
+<summary>Mehr zur Karte und zum Karteneditor</summary>
 
 **Karten ansehen**
 - Jede installierte Map in vier Ansichten: Landnutzung, Karte des Missionseditors, topografische Karte mit
@@ -50,22 +80,11 @@ DCS-Mission und keine zusätzlichen Programme und ändert nichts an DCS. DCS mus
   Bei manueller PAR-Beschriftung entfällt die automatische Parkpositionstabelle; die Karte nutzt den freien Platz.
   Übersichtsblätter mit Detailausschnitten behalten ihr Layout, damit vorhandene Beschriftungen nicht verrutschen.
   Änderungen werden automatisch gespeichert und in Vorschau und Export verwendet. **Reset** stellt die automatische PAR-Beschriftung wieder her.
-- **Export** eines oder vieler Flugplätze auf einmal als PNG, SVG oder PDF. Ein PDF einer ganzen Map beginnt mit
-  einer Übersichtsseite, auf der jeder Flugplatz zu seinen Karten verlinkt.
 
 Beim ersten Öffnen einer Map werden die Karten im Hintergrund gezeichnet; ein Fortschrittsbalken zeigt den Stand.
 Danach sind sie sofort da. Änderungen an Vorfeldnamen erfordern keine erneute Flugplatzextraktion.
 
-## Erste Schritte
-
-1. Ordner entpacken und `dcs-map-viewer.exe` starten.
-2. Der Viewer findet deine DCS-Installation selbst. Falls nicht, stelle sie unter *Einstellungen* ein.
-3. Eine Map wählen. Das erste Öffnen dauert eine Weile (die Flugplätze werden gelesen und die Karten gezeichnet),
-   danach geht es schnell.
-
-Seine Daten (Einstellungen, Kartenanpassungen, gelesene Flugplätze, gezeichnete Karten) legt der Viewer neben der exe ab, oder in
-`%LOCALAPPDATA%\DCS Map Viewer`, wenn dieser Ordner nicht beschreibbar ist. *Einstellungen* zeigt, wo, und
-erlaubt, ihn zu verschieben.
+</details>
 
 ## Kommandozeile
 
@@ -87,7 +106,7 @@ dcs-map-viewer.exe --map GermanyColdWar --ll 53.630,9.988 --zoom 12 --style mema
 
 Der native Linux-Viewer liest die Windows-DCS-Installation direkt. Unter WSL wird
 `/mnt/c/Programme/DCS World` automatisch gesucht; andere Pfade lassen sich in den *Einstellungen* angeben.
-Die DCS-Installation bleibt unverändert. Daten landen standardmäßig in `$XDG_DATA_HOME/dcs-map-viewer`
+Daten landen standardmäßig in `$XDG_DATA_HOME/dcs-map-viewer`
 bzw. `~/.local/share/dcs-map-viewer`. Unter WSL ist eine grafische Umgebung wie WSLg erforderlich.
 
 Mit Rust und Node.js installiert:
