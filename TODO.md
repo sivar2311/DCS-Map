@@ -20,3 +20,8 @@
       tree placement / species) is not read. Compare density and colour with the ME on more areas.
 - [ ] **SAT scenery on other maps**: rn4 layout and scn5 size rule checked on GermanyColdWar (Hamburg) only.
 - [ ] **SAT seasons**: default-season directories only for now; add explicit season selection later.
+
+- [ ] **Rust dependency maintenance**: track replacements for the indirect RustSec warnings on
+      `chrono`, `proc-macro-error`, `rustybuzz` and `ttf-parser`. Review the yanked
+      `pin-project-lite` version in the Tauri lockfile. Resolve the `glib` 0.18.5 warning
+      (RUSTSEC-2024-0429) with a compatible upgrade of the Linux GTK/WebKit dependency stack.

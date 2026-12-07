@@ -20,7 +20,7 @@ use dcs_core::{projection, rn5, sup5, surface};
 use projection::Projection;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use surface::Surface;
 
@@ -118,16 +118,31 @@ fn me_map_overrides(map: &str) -> HashMap<String, String> {
 #[derive(Default)]
 struct AppState {
     terrains: Mutex<PathBuf>,
+    picked: Mutex<Option<sheets::Picked>>,
+    export: Mutex<Option<ExportPlan>>,
+    saved: Mutex<Option<(PathBuf, bool)>>,
+    save_running: Mutex<()>,
+    data_destination: Mutex<Option<PathBuf>>,
     maps: Mutex<HashMap<String, Arc<MapData>>>,
     /// maps whose background extraction is running
     extracting: Arc<Mutex<std::collections::HashSet<String>>>,
 }
+
+struct ExportPlan {
+    name: String,
+    year: i32,
+    kind: String,
+    files: Vec<(PathBuf, Vec<String>)>,
+}
+
+fn invalid_path() -> String { "err.invalid_path".into() }
 
 fn terrains_dir() -> PathBuf {
     home::terrains_dir()
 }
 
 fn load(state: &AppState, name: &str) -> Result<Arc<MapData>, String> {
+    if !home::safe_component(name) { return Err(invalid_path()); }
     if let Some(m) = state.maps.lock().unwrap().get(name) {
         return Ok(m.clone());
     }
@@ -162,6 +177,7 @@ fn list_maps(state: tauri::State<AppState>) -> Vec<String> {
             rd.filter_map(|e| e.ok())
                 .filter_map(|e| {
                     let n = e.file_name().to_string_lossy().to_string();
+                    if !home::safe_component(&n) { return None; }
                     e.path().join("surface").join(format!("{n}.surface5")).exists().then_some(n)
                 })
                 .collect()
@@ -556,35 +572,44 @@ async fn save_dialog(
     kind: String,
     single: bool,
     labels: Option<std::collections::HashMap<String, String>>,
+    state: tauri::State<'_, AppState>,
 ) -> Result<Option<sheets::Picked>, String> {
-    #[cfg(windows)]
-    {
-        let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
-        tauri::async_runtime::spawn_blocking(move || sheets::save_dialog(hwnd, start.as_deref(), &file, &kind, single, &labels.unwrap_or_default()))
-            .await
-            .map_err(|e| e.to_string())?
-    }
-    #[cfg(not(windows))]
-    {
-        use tauri_plugin_dialog::DialogExt;
-        let kinds: &[_] = if single { &sheets::KINDS_SINGLE } else { &sheets::KINDS };
-        let &(kind, label, pattern) = kinds.iter().find(|k| k.0 == kind).ok_or_else(|| "err.save_kind".to_string())?;
-        let ext = &pattern[2..];
-        let labels = labels.unwrap_or_default();
-        let mut dialog = window.dialog().file()
-            .set_title(labels.get("title").cloned().unwrap_or_default())
-            .set_file_name(file)
-            .add_filter(labels.get(kind).map(String::as_str).unwrap_or(label), &[ext]);
-        if let Some(dir) = start.filter(|s| std::path::Path::new(s).is_dir()) {
-            dialog = dialog.set_directory(dir);
+    if !home::safe_component(&file) { return Err(invalid_path()); }
+    state.picked.lock().unwrap().take();
+    state.export.lock().unwrap().take();
+    state.saved.lock().unwrap().take();
+    let picked = async {
+        #[cfg(windows)]
+        {
+            let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+            tauri::async_runtime::spawn_blocking(move || sheets::save_dialog(hwnd, start.as_deref(), &file, &kind, single, &labels.unwrap_or_default()))
+                .await
+                .map_err(|e| e.to_string())?
         }
-        Ok(dialog.blocking_save_file().and_then(|p| p.into_path().ok()).map(|mut path| {
-            if !path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
-                path.as_mut_os_string().push(format!(".{ext}"));
+        #[cfg(not(windows))]
+        {
+            use tauri_plugin_dialog::DialogExt;
+            let kinds: &[_] = if single { &sheets::KINDS_SINGLE } else { &sheets::KINDS };
+            let &(kind, label, pattern) = kinds.iter().find(|k| k.0 == kind).ok_or_else(|| "err.save_kind".to_string())?;
+            let ext = &pattern[2..];
+            let labels = labels.unwrap_or_default();
+            let mut dialog = window.dialog().file()
+                .set_title(labels.get("title").cloned().unwrap_or_default())
+                .set_file_name(file)
+                .add_filter(labels.get(kind).map(String::as_str).unwrap_or(label), &[ext]);
+            if let Some(dir) = start.filter(|s| std::path::Path::new(s).is_dir()) {
+                dialog = dialog.set_directory(dir);
             }
-            sheets::Picked { path: path.to_string_lossy().into_owned(), kind: kind.into() }
-        }))
-    }
+            Ok(dialog.blocking_save_file().and_then(|p| p.into_path().ok()).map(|mut path| {
+                if !path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+                    path.as_mut_os_string().push(format!(".{ext}"));
+                }
+                sheets::Picked { path: path.to_string_lossy().into_owned(), kind: kind.into() }
+            }))
+        }
+    }.await?;
+    *state.picked.lock().unwrap() = picked.clone();
+    Ok(picked)
 }
 
 #[derive(Serialize)]
@@ -595,12 +620,29 @@ struct PlanItem {
 
 /// the files a save would write (with those that exist already); names with the map's current year
 #[tauri::command]
-fn save_plan(name: String, sheets: Vec<String>, path: String, kind: String) -> Result<Vec<PlanItem>, String> {
+fn save_plan(name: String, sheets: Vec<String>, state: tauri::State<'_, AppState>) -> Result<Vec<PlanItem>, String> {
+    if !home::safe_component(&name) || sheets.iter().any(|s| !home::safe_component(s)) {
+        return Err(invalid_path());
+    }
+    let picked = state.picked.lock().unwrap().take().ok_or_else(invalid_path)?;
+    let path = Path::new(&picked.path);
+    let basename = path.file_name().and_then(|s| s.to_str()).filter(|s| home::safe_component(s)).ok_or_else(invalid_path)?;
+    let parent = home::user_directory(path.parent().ok_or_else(invalid_path)?)?;
+    let path = parent.join(basename);
+    home::validate_regular_file(&path)?;
+    let year = home::map_year(&name).0;
     let sheets = sheets::exportable(&name, sheets);
-    Ok(sheets::save_plan(&sheets, std::path::Path::new(&path), &kind, home::map_year(&name).0, Some(&name))?
-        .into_iter()
-        .map(|(p, _)| PlanItem { exists: p.exists(), file: p.to_string_lossy().to_string() })
-        .collect())
+    let files = sheets::save_plan(&sheets, &path, &picked.kind, year, Some(&name))?;
+    for (file, _) in &files {
+        if file.parent() != Some(&parent) { return Err(invalid_path()); }
+        home::validate_regular_file(file)?;
+    }
+    let result = files.iter().map(|(p, _)| PlanItem {
+        exists: p.exists(),
+        file: p.to_string_lossy().into_owned(),
+    }).collect();
+    *state.export.lock().unwrap() = Some(ExportPlan { name, kind: picked.kind, year, files });
+    Ok(result)
 }
 
 #[derive(Serialize)]
@@ -612,14 +654,15 @@ struct Saved {
 /// write the sheets with the variation of the map's current year: PNG, SVG or vector PDF (with bookmarks);
 /// progress per page as event 'save-progress' {done, total, file}; save_cancel stops it
 #[tauri::command]
-async fn save_write(app: tauri::AppHandle, name: String, sheets: Vec<String>, path: String, kind: String, state: tauri::State<'_, AppState>) -> Result<Saved, String> {
+async fn save_write(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<Saved, String> {
     use tauri::Emitter;
+    let ExportPlan { name, year, kind, files: plan } = state.export.lock().unwrap().take().ok_or_else(invalid_path)?;
     let md = load(&state, &name)?;
     let list = airfields(name.clone(), state.clone());
     tauri::async_runtime::spawn_blocking(move || {
-        let year = home::map_year(&name).0;
-        let sheets = sheets::exportable(&name, sheets);
-        let plan = sheets::save_plan(&sheets, std::path::Path::new(&path), &kind, year, Some(&name))?;
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let _running = state.save_running.try_lock().map_err(|_| "err.save_busy")?;
         // overview page of 'PDF (gesamt)': the airfields in the chart style with their pages
         let ov = |items: &[(String, usize)]| -> Result<(String, Vec<overview::Link>), String> {
             let its: Vec<overview::Item> = items
@@ -634,44 +677,50 @@ async fn save_write(app: tauri::AppHandle, name: String, sheets: Vec<String>, pa
         let (files, cancelled) = sheets::save_write(&name, &md.dir, &plan, &kind, year, Some(&ov), &mut |done, total, file| {
             let _ = app.emit("save-progress", serde_json::json!({"done": done, "total": total, "file": file}));
         })?;
+        if let Some(first) = files.first().filter(|_| !cancelled) {
+            *state.saved.lock().unwrap() = Some((PathBuf::from(first), files.len() == 1 && kind.starts_with("pdf")));
+        }
         Ok(Saved { files, cancelled })
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// after saving: a single PDF opens in the PDF reader, otherwise the Explorer shows the folder with the first file
+/// Open only the result of the last successful export.
 #[tauri::command]
-fn open_saved(files: Vec<String>) {
-    let Some(first) = files.first() else { return };
-    let single_pdf = files.len() == 1 && first.to_lowercase().ends_with(".pdf");
+fn open_saved(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let (first, single_pdf) = state.saved.lock().unwrap().take().ok_or_else(invalid_path)?;
+    home::check_export_file(&first)?;
+    if !first.is_file() { return Err(invalid_path()); }
+    let target = if single_pdf { &first } else { first.parent().ok_or_else(invalid_path)? };
     #[cfg(windows)]
     {
-        let mut cmd = std::process::Command::new("explorer");
-        if single_pdf {
-            cmd.arg(first);
+        use windows::core::{HSTRING, PCWSTR};
+        use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+        let target = target.to_str().ok_or_else(invalid_path)?;
+        // Canonical Windows paths use a verbatim prefix, which ShellExecute may reject.
+        let shell_path = if let Some(unc) = target.strip_prefix("\\\\?\\UNC\\") {
+            format!("\\\\{unc}")
         } else {
-            // Explorer expects '/select,"<path>"' as one raw argument.
-            use std::os::windows::process::CommandExt;
-            cmd.raw_arg(format!("/select,\"{first}\""));
-        }
-        let _ = cmd.spawn();
+            target.strip_prefix("\\\\?\\").unwrap_or(target).to_owned()
+        };
+        let path = HSTRING::from(shell_path);
+        // Pass the path as a filename, separately from any command-line arguments.
+        let result = unsafe { ShellExecuteW(None, &HSTRING::from("open"), &path, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+        if result.0 as isize <= 32 { return Err(invalid_path()); }
     }
     #[cfg(not(windows))]
     {
-        let path = std::path::Path::new(first);
-        let target = if single_pdf { path } else { path.parent().unwrap_or(path) };
-        if let Ok(target) = target.canonicalize() {
-            std::thread::spawn(move || { let _ = std::process::Command::new("xdg-open").arg(target).status(); });
-        }
+        std::process::Command::new("xdg-open").arg(target).spawn().map_err(|_| invalid_path())?;
     }
+    Ok(())
 }
 
-/// set the data folder (empty: the default next to the exe); copy: take the current data along. The viewer
-/// restarts with it.
 #[tauri::command]
-fn set_data_dir(app: tauri::AppHandle, path: String, copy: bool) -> Result<(), String> {
-    home::set_data_dir(path.trim(), copy)?;
+fn set_data_dir(app: tauri::AppHandle, path: String, copy: bool, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let picked = state.data_destination.lock().unwrap().take();
+    if !path.is_empty() && picked.as_deref() != Some(Path::new(&path)) { return Err(invalid_path()); }
+    home::set_data_dir(&path, copy)?;
     app.restart();
 }
 
@@ -767,55 +816,62 @@ fn set_lang(lang: String) -> Result<(), String> {
 
 /// folder dialog; None when cancelled
 #[tauri::command]
-async fn pick_folder(app: tauri::AppHandle, start: Option<String>, title: Option<String>) -> Option<String> {
+async fn pick_folder(app: tauri::AppHandle, start: Option<String>, title: Option<String>, for_data: Option<bool>, state: tauri::State<'_, AppState>) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
     let mut d = app.dialog().file().set_title(title.unwrap_or_default());
     if let Some(s) = start.filter(|s| std::path::Path::new(s).is_dir()) {
         d = d.set_directory(s);
     }
-    d.blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().to_string())
+    let folder = d.blocking_pick_folder().and_then(|p| p.into_path().ok());
+    if for_data == Some(true) {
+        *state.data_destination.lock().unwrap() = folder.clone();
+    }
+    Ok(folder.map(|p| p.to_string_lossy().into_owned()))
 }
 
-/// cached sheet cache\\<Map>\\<year>\\png\\<sheet>.png (path: __preview/<Map>/<year>/<sheet>.png)
-fn preview_response(path: &str) -> tauri::http::Response<Vec<u8>> {
-    // percent-decode (sheet names contain spaces)
-    let raw = path.as_bytes();
-    let mut dec = Vec::with_capacity(raw.len());
-    let mut i = 0;
-    while i < raw.len() {
-        if raw[i] == b'%' && i + 2 < raw.len() {
-            if let Ok(v) = u8::from_str_radix(&path[i + 1..i + 3], 16) {
-                dec.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        dec.push(raw[i]);
-        i += 1;
+fn decode_protocol_path(path: &str) -> Option<String> {
+    let mut decoded = Vec::with_capacity(path.len());
+    let mut bytes = path.bytes();
+    while let Some(byte) = bytes.next() {
+        let byte = if byte == b'%' {
+            ((bytes.next()? as char).to_digit(16)? * 16 + (bytes.next()? as char).to_digit(16)?) as u8
+        } else {
+            byte
+        };
+        decoded.push(byte);
     }
-    let path = String::from_utf8_lossy(&dec).to_string();
+    String::from_utf8(decoded).ok()
+}
+
+/// Locally generated chart previews, loaded as images by the viewer.
+fn preview_response(path: &str) -> tauri::http::Response<Vec<u8>> {
+    let Some(path) = decode_protocol_path(path) else {
+        return tauri::http::Response::builder().status(400).body(Vec::new()).unwrap();
+    };
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let ok = parts.len() == 4
         && parts[2].parse::<i32>().is_ok()
-        && parts.iter().all(|p| !p.is_empty() && !p.contains("..") && !p.contains('\\'));
+        && parts.iter().all(|p| home::safe_component(p));
     // '<sheet>.thumb.png': thumbnail (made when missing); '<sheet>.svg': the sheet
     let year: i32 = parts.get(2).and_then(|p| p.parse().ok()).unwrap_or(0);
     let (body, ctype) = if !ok {
         (None, "image/svg+xml")
     } else if let Some(stem) = parts[3].strip_suffix(".thumb.png") {
         (sheets::thumb_file(parts[1], stem), "image/png")
-    } else {
-        let stem = parts[3].trim_end_matches(".svg").trim_end_matches(".png");
+    } else if let Some(stem) = parts[3].strip_suffix(".svg") {
         (sheets::sheet_svg(parts[1], &home::terrains_dir().join(parts[1]), stem, year).map(String::into_bytes), "image/svg+xml")
+    } else {
+        (None, "image/svg+xml")
     };
     match body {
         Some(b) => tauri::http::Response::builder()
             .header("Content-Type", ctype)
-            .header("Access-Control-Allow-Origin", "*")
+            .header("Content-Security-Policy", "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'")
+            .header("X-Content-Type-Options", "nosniff")
             .header("Cache-Control", "no-store")
             .body(b)
             .unwrap(),
-        None => tauri::http::Response::builder().status(404).header("Access-Control-Allow-Origin", "*").body(Vec::new()).unwrap(),
+        None => tauri::http::Response::builder().status(404).body(Vec::new()).unwrap(),
     }
 }
 
@@ -826,12 +882,13 @@ fn tile_response(state: &AppState, path: &str) -> tauri::http::Response<Vec<u8>>
     // <map>/<layer>/<z>/<x>/<y>.png
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let bad = |code: u16| {
-        tauri::http::Response::builder().status(code).header("Access-Control-Allow-Origin", "*").body(Vec::new()).unwrap()
+        tauri::http::Response::builder().status(code).body(Vec::new()).unwrap()
     };
     if parts.len() != 5 {
         return bad(400);
     }
-    let (name, layer) = (parts[0], parts[1]);
+    let Some(name) = decode_protocol_path(parts[0]) else { return bad(400) };
+    let layer = parts[1];
     let (Ok(z), Ok(x), Ok(y)) = (
         parts[2].parse::<u32>(),
         parts[3].parse::<i64>(),
@@ -841,7 +898,7 @@ fn tile_response(state: &AppState, path: &str) -> tauri::http::Response<Vec<u8>>
     };
     let max_zoom = if layer == "satellite" { render::DCS_SAT_MAX_ZOOM } else { render::MAX_ZOOM };
     if z > max_zoom { return bad(400); }
-    let Ok(md) = load(state, name) else { return bad(404) };
+    let Ok(md) = load(state, &name) else { return bad(404) };
     let t = std::time::Instant::now();
     let (pm, triangles) = if layer == "satellite" {
         let (x0, z0, x1, z1, m) = render::tile_box(z, x, y);
@@ -902,10 +959,8 @@ fn tile_response(state: &AppState, path: &str) -> tauri::http::Response<Vec<u8>>
     let png = render::encode_png(&pm);
     tauri::http::Response::builder()
         .header("Content-Type", "image/png")
-        .header("Access-Control-Allow-Origin", "*")
         .header("X-Render-Ms", format!("{}", t.elapsed().as_millis()))
         .header("X-Triangles", format!("{triangles}"))
-        .header("Access-Control-Expose-Headers", "X-Render-Ms, X-Triangles")
         .body(png)
         .unwrap()
 }
@@ -915,6 +970,13 @@ pub fn run() {
     let state = AppState { terrains: Mutex::new(terrains_dir()), ..Default::default() };
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri::plugin::Builder::<tauri::Wry>::new("local-navigation")
+            .on_navigation(|_, url| {
+                let origin = if cfg!(windows) { ("http", "tauri.localhost") } else { ("tauri", "localhost") };
+                (url.scheme(), url.host_str()) == (origin.0, Some(origin.1))
+                    && url.port().is_none() && url.username().is_empty() && url.password().is_none()
+            })
+            .build())
         .manage(state)
         .register_asynchronous_uri_scheme_protocol("tile", |ctx, request, responder| {
             let app = ctx.app_handle().clone();

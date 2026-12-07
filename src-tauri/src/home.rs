@@ -68,34 +68,123 @@ pub fn default_dir() -> PathBuf {
     local_dir()
 }
 
-fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for e in std::fs::read_dir(from)?.flatten() {
-        let (s, d) = (e.path(), to.join(e.file_name()));
-        if s.is_dir() {
-            copy_dir(&s, &d)?;
-        } else {
-            std::fs::copy(&s, &d)?;
+const INVALID_PATH: &str = "err.invalid_path";
+
+pub(crate) fn safe_component(name: &str) -> bool {
+    if name.is_empty() || name.ends_with(['.', ' '])
+        || name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '"' | '*' | '?' | '<' | '>' | '|')) {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let stem = name.split('.').next().unwrap().trim_end().to_ascii_uppercase();
+        if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+            || ["COM", "LPT"].iter().any(|p| stem.strip_prefix(p)
+                .is_some_and(|s| matches!(s, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))) {
+            return false;
         }
+    }
+    true
+}
+
+pub(crate) fn user_directory(path: &Path) -> Result<PathBuf, String> {
+    if !path.is_absolute() { return Err(INVALID_PATH.into()); }
+    let dir = path.canonicalize().map_err(|_| INVALID_PATH)?;
+    if !dir.is_dir() || dir.to_str().is_none_or(|s| s.chars().any(char::is_control))
+        || dir.ancestors().any(is_dcs) {
+        return Err(INVALID_PATH.into());
+    }
+    Ok(dir)
+}
+
+fn redirected(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_REPARSE_POINT also covers directory junctions.
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    { metadata.file_type().is_symlink() }
+}
+
+pub(crate) fn validate_regular_file(path: &Path) -> Result<(), String> {
+    if !path.file_name().and_then(|s| s.to_str()).is_some_and(safe_component) {
+        return Err(INVALID_PATH.into());
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() && !redirected(&meta) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => Err(INVALID_PATH.into()),
+    }
+}
+
+pub(crate) fn check_export_file(path: &Path) -> Result<(), String> {
+    let dir = path.parent().ok_or(INVALID_PATH)?;
+    if user_directory(dir)? != dir { return Err(INVALID_PATH.into()); }
+    validate_regular_file(path)
+}
+
+pub(crate) fn write_export_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    check_export_file(path)?;
+    let dir = path.parent().ok_or(INVALID_PATH)?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    temp.write_all(bytes).map_err(|e| e.to_string())?;
+    check_export_file(path)?;
+    temp.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn copy_data(from: &Path, to: &Path) -> Result<(), String> {
+    let meta = match std::fs::symlink_metadata(from) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
+    if redirected(&meta) { return Err(INVALID_PATH.into()); }
+    if meta.is_dir() {
+        match std::fs::symlink_metadata(to) {
+            Ok(meta) if meta.is_dir() && !redirected(&meta) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(to).map_err(|e| e.to_string())?;
+            }
+            _ => return Err(INVALID_PATH.into()),
+        }
+        for entry in std::fs::read_dir(from).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            copy_data(&entry.path(), &to.join(entry.file_name()))?;
+        }
+    } else if meta.is_file() {
+        use std::io::Write;
+        let dir = to.parent().ok_or(INVALID_PATH)?;
+        validate_regular_file(to)?;
+        let mut dest = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+        let mut source = std::fs::File::open(from).map_err(|e| e.to_string())?;
+        std::io::copy(&mut source, &mut dest).map_err(|e| e.to_string())?;
+        dest.flush().map_err(|e| e.to_string())?;
+        dest.persist(to).map_err(|e| e.to_string())?;
+    } else {
+        return Err(INVALID_PATH.into());
     }
     Ok(())
 }
 
-/// choose the data folder (empty: back to the default); copy: take user settings, extracted data and cache along
+/// Choose the data folder (empty resets the default) and optionally migrate local data.
 pub fn set_data_dir(path: &str, copy: bool) -> Result<(), String> {
     let target = if path.is_empty() { default_dir() } else { PathBuf::from(path) };
+    if path.is_empty() { std::fs::create_dir_all(&target).map_err(|e| e.to_string())?; }
+    let target = user_directory(&target)?;
+    let cur = home().dir.canonicalize().map_err(|_| INVALID_PATH)?;
+    if target != cur && (target.starts_with(&cur) || cur.starts_with(&target)) {
+        return Err(INVALID_PATH.into());
+    }
     if !writable(&target) {
         return Err(format!("err.not_writable|{}", target.display()));
     }
-    let cur = home().dir.clone();
     if copy && target != cur {
         for n in ["config.json", "presets", "data", "cache", "customizations"] {
-            let s = cur.join(n);
-            if s.is_dir() {
-                copy_dir(&s, &target.join(n)).map_err(|e| e.to_string())?;
-            } else if s.exists() {
-                std::fs::copy(&s, target.join(n)).map_err(|e| e.to_string())?;
-            }
+            copy_data(&cur.join(n), &target.join(n))?;
         }
     }
     let text = if path.is_empty() { String::new() } else { format!("data={}\n", target.display()) };
@@ -116,13 +205,10 @@ pub fn set_data_dir(path: &str, copy: bool) -> Result<(), String> {
 }
 
 fn writable(d: &Path) -> bool {
-    if std::fs::create_dir_all(d).is_err() {
+    if d.ancestors().any(is_dcs) || std::fs::create_dir_all(d).is_err() {
         return false;
     }
-    let t = d.join(".write-test");
-    let ok = std::fs::write(&t, b"x").is_ok();
-    let _ = std::fs::remove_file(&t);
-    ok
+    tempfile::NamedTempFile::new_in(d).is_ok()
 }
 
 pub fn home() -> &'static Home {
@@ -290,4 +376,48 @@ pub fn terrains_dir() -> PathBuf {
 
 pub fn is_dcs_dir(d: &str) -> bool {
     is_dcs(Path::new(d))
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn export_stays_in_a_canonical_directory_and_replaces_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let file = root.join("A & B.pdf");
+        write_export_file(&file, b"old").unwrap();
+        let original = root.join("original.pdf");
+        std::fs::hard_link(&file, &original).unwrap();
+        write_export_file(&file, b"new").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        assert_eq!(std::fs::read(&original).unwrap(), b"old");
+        assert!(check_export_file(&root).is_err());
+        assert!(user_directory(Path::new("relative")).is_err());
+        assert!(!safe_component("file.pdf:stream"));
+        assert!(!safe_component(".."));
+    }
+
+    #[test]
+    fn a_dcs_directory_is_never_an_export_or_migration_target() {
+        let temp = tempfile::tempdir().unwrap();
+        let terrains = temp.path().join("Mods").join("terrains");
+        std::fs::create_dir_all(&terrains).unwrap();
+        assert!(user_directory(&terrains).is_err());
+        assert!(!writable(&terrains));
+    }
+
+    #[test]
+    fn migration_copies_data_to_the_selected_directory() {
+        let from = tempfile::tempdir().unwrap();
+        let to = tempfile::tempdir().unwrap();
+        let src = from.path().join("data");
+        let dst = to.path().join("data");
+        std::fs::create_dir(&src).unwrap();
+        std::fs::write(src.join("map.json"), b"map").unwrap();
+        copy_data(&src, &dst).unwrap();
+        assert_eq!(std::fs::read(dst.join("map.json")).unwrap(), b"map");
+        assert!(validate_regular_file(&dst).is_err());
+    }
 }

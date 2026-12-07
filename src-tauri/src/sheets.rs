@@ -390,14 +390,14 @@ pub fn save_write(
                 }
             }
         };
-        std::fs::write(dst, bytes).map_err(|e| format!("{}: {e}", dst.display()))?;
+        home::write_export_file(dst, &bytes)?;
         saved.push(dst.to_string_lossy().to_string());
     }
     progress(total, total, "");
     Ok((saved, false))
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Picked {
     pub path: String,
     /// png, svg, pdf_each, pdf_all
