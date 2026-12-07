@@ -1,4 +1,4 @@
-//! DCS colour clipmaps, version 3 / BC3. The header stores metres per pixel;
+//! DCS colour clipmaps, versions 3 and 4 / BC3. The header stores metres per pixel;
 //! filenames are not coordinates. Each mip has a signed (x north, z east) tile
 //! origin and nested x/z arrays of (u32 tag, u64 payload offset).
 //! Payloads are length-prefixed zlib streams of row-major BC3 blocks.
@@ -106,7 +106,16 @@ impl Clipmap {
     fn parse(path: PathBuf, b: &[u8], file_len: u64) -> io::Result<Self> {
         let res_m = f32::from_bits(u32le(b, 4)?) as f64;
         let n = u32le(b, 20)? as usize;
-        if u32le(b, 0)? != 3 || u32le(b, 12)? != 3
+        let version = u32le(b, 0)?;
+        // Version 4 keeps the same index and zlib payload framing but may
+        // store BC1 (e.g. Kola) even when the numeric format field is 3.
+        // Only accept the explicitly tagged BC3 variant in version 4.
+        let supported = match version {
+            3 => true,
+            4 => b.get(16..20) == Some(b"bc3\x01"),
+            _ => false,
+        };
+        if !supported || u32le(b, 12)? != 3
             || !res_m.is_finite() || res_m <= 0. || res_m > 65536. || !(1..=16).contains(&n) {
             return Err(invalid());
         }
@@ -246,5 +255,19 @@ mod tests {
             assert!(Clipmap::parse(PathBuf::new(), &b[..end], 0x2_0000_0000).is_err());
         }
         assert!(Clipmap::parse(PathBuf::new(), &b, 100).is_err());
+
+        // The current Germany Cold War files use a v4 BC3 tag and may have
+        // two extra bytes between the nested index and the first payload.
+        b[..4].copy_from_slice(&4u32.to_le_bytes());
+        b[16..20].copy_from_slice(b"bc3\x01");
+        b.extend_from_slice(&[0, 0]);
+        let v4 = Clipmap::parse(PathBuf::new(), &b, 0x2_0000_0000).unwrap();
+        assert_eq!(v4.entries, c.entries);
+        assert_eq!(v4.levels[0].locate(-1024., -2048.), Some((3, 0, 0)));
+        b[16..20].copy_from_slice(b"bc1\x01");
+        assert!(Clipmap::parse(PathBuf::new(), &b, 0x2_0000_0000).is_err());
+        b[16..20].copy_from_slice(b"bc3\x01");
+        b[..4].copy_from_slice(&5u32.to_le_bytes());
+        assert!(Clipmap::parse(PathBuf::new(), &b, 0x2_0000_0000).is_err());
     }
 }
