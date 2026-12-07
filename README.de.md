@@ -2,6 +2,8 @@
 
 [English](README.md) · **Deutsch** · [Changelog](CHANGELOG.md)
 
+**[Download](https://github.com/sivar2311/DCS-Map/releases/latest)**
+
 Wo ist der Rollhalt? Wie komme ich von meinem Stellplatz zur Piste? Mit DCS Map Viewer kannst du das vor dem Start nachschauen, ohne DCS zu öffnen.
 
 Wähle eine deiner installierten DCS-Karten, suche nach einem Flugplatz und schau dir Start- und Landebahnen, Rollwege und Stellplätze an. Du kannst Orte nach Namen oder Flugplätze nach ICAO-Kennung suchen und Entfernungen und Richtungen direkt auf der Karte messen.

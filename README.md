@@ -2,6 +2,8 @@
 
 **English** · [Deutsch](README.de.md) · [Changelog](CHANGELOG.md)
 
+**[Download](https://github.com/sivar2311/DCS-Map/releases/latest)**
+
 Where’s the holding point? How do you get from your parking stand to the runway? DCS Map Viewer lets you check before you start the sim.
 
 Choose one of your installed DCS maps, find an airfield, and explore its runways, taxiways, and parking stands. Search for places by name or airfields by ICAO code, and measure distances and bearings right on the map.
