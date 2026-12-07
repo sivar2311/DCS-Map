@@ -1,0 +1,107 @@
+name: Windows build and draft release
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft_release:
+        description: Create an unpublished release after a successful Windows build
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test and build (Windows x64)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      asset: ${{ steps.package.outputs.asset }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Select stable Rust
+        run: |
+          rustup default stable-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc --version
+
+      - name: Install npm dependencies from lockfile
+        run: npm ci
+
+      - name: Run Rust tests
+        run: |
+          foreach ($manifest in @('crates/dcs-core/Cargo.toml', 'crates/dcs-charts/Cargo.toml', 'src-tauri/Cargo.toml')) {
+            cargo test --release --locked --manifest-path $manifest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Build Windows executable
+        run: npm run build
+
+      - name: Verify and package executable
+        id: package
+        run: |
+          git diff --exit-code -- package-lock.json src-tauri/Cargo.lock crates/dcs-core/Cargo.lock crates/dcs-charts/Cargo.lock
+          if ($LASTEXITCODE -ne 0) { throw 'Build modified a lockfile.' }
+          $version = (Get-Content -Raw -LiteralPath '.build-version/last').Trim()
+          if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Could not determine build version.' }
+          $exe = Get-Item -LiteralPath 'src-tauri/target/release/dcs-map-viewer.exe'
+          if ($exe.Length -lt 100KB) { throw 'Executable missing or unexpectedly small.' }
+          $asset = "DCS-Map-Viewer-$version-windows-x64.exe"
+          New-Item -ItemType Directory -Path 'release-files' | Out-Null
+          $dest = Join-Path 'release-files' $asset
+          Copy-Item -LiteralPath $exe.FullName -Destination $dest
+          $hash = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $asset" | Set-Content -Encoding ascii -LiteralPath "$dest.sha256"
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "asset=$asset" >> $env:GITHUB_OUTPUT
+
+      - name: Upload Windows test build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dcs-map-viewer-windows-x64
+          path: release-files/
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    name: Create an unpublished GitHub release
+    needs: build
+    if: inputs.draft_release && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Get the exact tested build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dcs-map-viewer-windows-x64
+          path: release-files
+
+      - name: Create draft with EXE and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          ASSET: ${{ needs.build.outputs.asset }}
+        run: |
+          $exe = Join-Path 'release-files' $env:ASSET
+          $checksum = "$exe.sha256"
+          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+          $expected = ((Get-Content -Raw -LiteralPath $checksum).Trim() -split '\s+')[0]
+          if ($hash -ine $expected) { throw 'Build checksum mismatch.' }
+          $tag = "v$env:VERSION-windows.$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
+          $notes = "Built from commit $env:GITHUB_SHA. Windows x64; tests use no local DCS installation. Test against a local DCS install before publishing."
+          gh release create $tag $exe $checksum --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "DCS Map Viewer $env:VERSION (Windows x64)" --notes $notes --draft
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
